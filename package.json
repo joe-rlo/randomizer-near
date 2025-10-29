@@ -2,10 +2,10 @@
   "name": "game-randomizer-middleware",
   "version": "1.0.0",
   "description": "NEAR Protocol smart contract middleware for game randomization",
-  "main": "endpoint-example.js",
+  "main": "endpoint.js",
   "scripts": {
-    "start": "node endpoint-example.js",
-    "dev": "nodemon endpoint-example.js",
+    "start": "node endpoint.js",
+    "dev": "nodemon endpoint.js",
     "test": "echo \"Error: no test specified\" && exit 1",
     "build-contract": "cargo build --target wasm32-unknown-unknown --release",
     "deploy-contract": "near deploy --wasmFile target/wasm32-unknown-unknown/release/contest.wasm --accountId",
