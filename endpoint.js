@@ -292,9 +292,12 @@ app.get("/health", (req, res) => {
     res.json({ status: "healthy", timestamp: new Date().toISOString() });
 });
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
-    console.log(`Game Randomizer Middleware API running on port ${PORT}`);
-});
-
 module.exports = app;
+
+// Only start server if running as standalone (not serverless)
+if (require.main === module) {
+    const PORT = process.env.PORT || 3000;
+    app.listen(PORT, () => {
+        console.log(`Game Randomizer Middleware API running on port ${PORT}`);
+    });
+}
