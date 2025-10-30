@@ -2,7 +2,7 @@
 name = "contest"
 description = "pick a winner"
 version = "0.1.0"
-edition = "2024"
+edition = "2021"
 repository = "https://github.com/<xxx>/<xxx>"
 
 [lib]
@@ -10,7 +10,7 @@ crate-type = ["cdylib", "rlib"]
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 [dependencies]
-near-sdk = "5.4.0"
+near-sdk = "5.4"
 rand = { version = "0.8.5", default-features = false }
 rand_chacha = "0.3"
 
@@ -23,12 +23,12 @@ serde_json = "1"
 # in https://github.com/near/NEPs/blob/master/neps/nep-0330.md 
 [package.metadata.near.reproducible_build]
 # docker image, descriptor of build environment
-image = "sourcescan/cargo-near:0.10.1-rust-1.82.0"
+image = "sourcescan/cargo-near:-rust-1.86.0"
 # tag after colon above serves only descriptive purpose; image is identified by digest
 image_digest = "sha256:48206ab74c774cb03394ef84f0c5e0b458a071331164b5da853de06f3510cbf8"
 # list of environment variables names, whose values, if set, will be used as external build parameters
 # in a reproducible manner
-# supported by `sourcescan/cargo-near:0.10.1-rust-1.82.0` image or later images
+# supported by `sourcescan/cargo-near:-rust-1.86.0` image or later images
 passed_env = []
 # build command inside of docker container 
 # if docker image from default gallery is used https://hub.docker.com/r/sourcescan/cargo-near/tags,
