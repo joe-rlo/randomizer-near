@@ -18,3 +18,4 @@ near-sdk = { version = "5.0.0", features = ["unit-testing"] }
 tokio = "1.37.0"
 
 [package.metadata.near.reproducible_build]
+image = "nearprotocol/contract-builder"
