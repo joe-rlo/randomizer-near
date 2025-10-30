@@ -3,6 +3,7 @@ name = "contest"
 description = "pick a contest winner"
 version = "0.1.0"
 edition = "2021"
+repository = "https://github.com/<xxx>/<xxx>"
 
 [lib]
 crate-type = ["cdylib"]
@@ -35,4 +36,3 @@ passed_env = []
 # the command may be any combination of flags of `cargo-near`,
 # supported by respective version of binary inside the container besides `--no-locked` flag
 container_build_command = ["cargo", "near", "build"]
-repository = "https://github.com/<xxx>/<xxx>"
