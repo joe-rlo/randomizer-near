@@ -7,6 +7,41 @@ Quick reference for the Node.js API endpoints that interact with the Game Random
 http://localhost:3000
 ```
 
+## Authentication
+
+All API endpoints (except `/health`) require authentication via API key.
+
+**Set up your API key:**
+1. Create a `.env` file based on `env.example`
+2. Set a secure `API_KEY` value in your `.env` file
+
+**Using the API key:**
+
+**Option 1: Header (recommended)**
+```
+X-API-Key: your-secret-api-key-here
+```
+
+**Option 2: Bearer token**
+```
+Authorization: Bearer your-secret-api-key-here
+```
+
+**Example curl request:**
+```bash
+curl -X POST http://localhost:3000/api/raffle \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: your-secret-api-key-here" \
+  -d '{ ... }'
+```
+
+**Error response (401):**
+```json
+{
+  "error": "Invalid or missing API key"
+}
+```
+
 ## Endpoints
 
 ### 🎲 POST /api/raffle
@@ -222,6 +257,7 @@ node endpoint-example.js
 # Test raffle
 curl -X POST http://localhost:3000/api/raffle \
   -H "Content-Type: application/json" \
+  -H "X-API-Key: your-secret-api-key-here" \
   -d '{
     "participants": [
       {"wallet": "alice.near", "weight": 5},
@@ -234,6 +270,7 @@ curl -X POST http://localhost:3000/api/raffle \
 # Test outcome randomization
 curl -X POST http://localhost:3000/api/outcome \
   -H "Content-Type: application/json" \
+  -H "X-API-Key: your-secret-api-key-here" \
   -d '{
     "outcomes": ["Yes", "No", "Maybe"],
     "contractId": "your-contract.testnet"
@@ -250,6 +287,7 @@ All endpoints return errors in this format:
 ```
 
 Common error codes:
+- `401` - Unauthorized (invalid or missing API key)
 - `400` - Bad Request (missing parameters)
 - `500` - Internal Server Error (contract call failed)
 
