@@ -3,8 +3,15 @@
 Quick reference for the Node.js API endpoints that interact with the Game Randomizer smart contract middleware. This middleware supports multiple game types including dice, cards, lotteries, and custom randomization.
 
 ## Base URL
+
+**Local Development:**
 ```
 http://localhost:3000
+```
+
+**Vercel Deployment:**
+```
+https://randomized-nine.vercel.app
 ```
 
 ## Authentication
@@ -12,8 +19,16 @@ http://localhost:3000
 All API endpoints (except `/health`) require authentication via API key.
 
 **Set up your API key:**
+
+*For Local Development:*
 1. Create a `.env` file based on `env.example`
 2. Set a secure `API_KEY` value in your `.env` file
+
+*For Vercel Deployment:*
+1. Go to your Vercel project settings
+2. Navigate to "Environment Variables"
+3. Add `API_KEY` with your secret value
+4. Redeploy your application
 
 **Using the API key:**
 
@@ -27,9 +42,16 @@ X-API-Key: your-secret-api-key-here
 Authorization: Bearer your-secret-api-key-here
 ```
 
-**Example curl request:**
+**Example curl requests:**
 ```bash
+# Local development
 curl -X POST http://localhost:3000/api/raffle \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: your-secret-api-key-here" \
+  -d '{ ... }'
+
+# Vercel deployment
+curl -X POST https://randomized-nine.vercel.app/api/raffle \
   -H "Content-Type: application/json" \
   -H "X-API-Key: your-secret-api-key-here" \
   -d '{ ... }'
@@ -247,14 +269,55 @@ Health check endpoint.
 
 ## Quick Start
 
-1. **Start the API server:**
+### Local Development
+
+1. **Install dependencies:**
 ```bash
-node endpoint-example.js
+npm install
 ```
 
-2. **Test with curl:**
+2. **Set up environment variables:**
 ```bash
-# Test raffle
+cp env.example .env
+# Edit .env and set your API_KEY
+```
+
+3. **Start the API server:**
+```bash
+node endpoint.js
+```
+
+### Vercel Deployment
+
+1. **Deploy to Vercel:**
+```bash
+vercel
+```
+
+2. **Set environment variables in Vercel dashboard:**
+   - Go to your project settings
+   - Add `API_KEY` environment variable
+   - Redeploy
+
+3. **Your API will be available at:**
+```
+https://randomized-nine.vercel.app
+```
+
+### Testing the API
+
+**Test health check (no API key required):**
+```bash
+# Local
+curl http://localhost:3000/health
+
+# Vercel
+curl https://randomized-nine.vercel.app/health
+```
+
+**Test raffle endpoint:**
+```bash
+# Local
 curl -X POST http://localhost:3000/api/raffle \
   -H "Content-Type: application/json" \
   -H "X-API-Key: your-secret-api-key-here" \
@@ -267,12 +330,16 @@ curl -X POST http://localhost:3000/api/raffle \
     "contractId": "your-contract.testnet"
   }'
 
-# Test outcome randomization
-curl -X POST http://localhost:3000/api/outcome \
+# Vercel
+curl -X POST https://randomized-nine.vercel.app/api/raffle \
   -H "Content-Type: application/json" \
   -H "X-API-Key: your-secret-api-key-here" \
   -d '{
-    "outcomes": ["Yes", "No", "Maybe"],
+    "participants": [
+      {"wallet": "alice.near", "weight": 5},
+      {"wallet": "bob.near", "weight": 3}
+    ],
+    "winners": 1,
     "contractId": "your-contract.testnet"
   }'
 ```
@@ -297,3 +364,10 @@ Common error codes:
 - **Batch Size**: Recommended 1000 participants per batch for optimal performance
 - **Gas Limits**: Contract can handle up to 1M participants with batch processing
 - **Authentication**: Configure your NEAR account in the server setup
+
+## Deployment Architecture
+
+- **Local**: Single Express server running on Node.js
+- **Vercel**: Serverless functions using `api/index.js` and `api/health.js`
+- All endpoints work identically in both environments
+- Health check accessible at `/health` without API key on both deployments

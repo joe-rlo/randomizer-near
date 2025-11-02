@@ -120,7 +120,7 @@ app.post("/raffle", validateApiKey, async (req, res) => {
             return res.status(400).json({ error: "Missing required parameters" });
         }
         const near = await initNear();
-        const account = await near.account("your-account.testnet");
+        const account = await near.account("randomizer.testnet");
         const contract = new ContestContract(account, contractId);
         const isValid = await contract.validateParticipants(participants);
         if (!isValid) {
@@ -142,7 +142,7 @@ app.post("/outcome", validateApiKey, async (req, res) => {
             return res.status(400).json({ error: "Missing required parameters" });
         }
         const near = await initNear();
-        const account = await near.account("your-account.testnet");
+        const account = await near.account("randomizer.testnet");
         const contract = new ContestContract(account, contractId);
         const result = await contract.randomizeOutcome(outcomes);
         res.json({ success: true, result });
@@ -160,7 +160,7 @@ app.post("/batch-raffle", validateApiKey, async (req, res) => {
             return res.status(400).json({ error: "Missing required parameters" });
         }
         const near = await initNear();
-        const account = await near.account("your-account.testnet");
+        const account = await near.account("randomizer.testnet");
         const contract = new ContestContract(account, contractId);
         const result = await contract.batchWeightedRaffle(participants, winnersPerBatch, batchSize);
         res.json({ success: true, result });
@@ -178,7 +178,7 @@ app.get("/limits", validateApiKey, async (req, res) => {
             return res.status(400).json({ error: "Missing contractId parameter" });
         }
         const near = await initNear();
-        const account = await near.account("your-account.testnet");
+        const account = await near.account("randomizer.testnet");
         const contract = new ContestContract(account, contractId);
         const maxParticipants = await contract.getMaxParticipants();
         res.json({ 
@@ -203,7 +203,7 @@ app.post("/dice", validateApiKey, async (req, res) => {
             return res.status(400).json({ error: "Missing required parameters" });
         }
         const near = await initNear();
-        const account = await near.account("your-account.testnet");
+        const account = await near.account("randomizer.testnet");
         const contract = new ContestContract(account, contractId);
         const result = await contract.rollDice(numDice, sides);
         res.json({ success: true, result });
@@ -221,7 +221,7 @@ app.post("/cards", validateApiKey, async (req, res) => {
             return res.status(400).json({ error: "Missing required parameters" });
         }
         const near = await initNear();
-        const account = await near.account("your-account.testnet");
+        const account = await near.account("randomizer.testnet");
         const contract = new ContestContract(account, contractId);
         const result = await contract.drawCards(numCards);
         res.json({ success: true, result });
@@ -239,7 +239,7 @@ app.get("/game-config", validateApiKey, async (req, res) => {
             return res.status(400).json({ error: "Missing required parameters" });
         }
         const near = await initNear();
-        const account = await near.account("your-account.testnet");
+        const account = await near.account("randomizer.testnet");
         const contract = new ContestContract(account, contractId);
         const result = await contract.getGameConfig(gameType);
         res.json({ success: true, result });
