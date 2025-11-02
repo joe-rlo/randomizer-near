@@ -3,6 +3,10 @@
     {
       "source": "/health",
       "destination": "/api/health"
+    },
+    {
+      "source": "/api/((?!health).*)",
+      "destination": "/api/index"
     }
   ]
 }
