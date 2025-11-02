@@ -113,7 +113,7 @@ class ContestContract {
 }
 
 // POST /api/raffle - Conduct a weighted raffle
-app.post("/raffle", validateApiKey, async (req, res) => {
+app.post("/api/raffle", validateApiKey, async (req, res) => {
     try {
         const { participants, winners, contractId } = req.body;
         if (!participants || !winners || !contractId) {
@@ -135,7 +135,7 @@ app.post("/raffle", validateApiKey, async (req, res) => {
 });
 
 // POST /api/outcome - Randomize an outcome
-app.post("/outcome", validateApiKey, async (req, res) => {
+app.post("/api/outcome", validateApiKey, async (req, res) => {
     try {
         const { outcomes, contractId } = req.body;
         if (!outcomes || !contractId) {
@@ -153,7 +153,7 @@ app.post("/outcome", validateApiKey, async (req, res) => {
 });
 
 // POST /api/batch-raffle - Conduct batch raffle for large lists
-app.post("/batch-raffle", validateApiKey, async (req, res) => {
+app.post("/api/batch-raffle", validateApiKey, async (req, res) => {
     try {
         const { participants, winnersPerBatch, batchSize, contractId } = req.body;
         if (!participants || !winnersPerBatch || !batchSize || !contractId) {
@@ -171,7 +171,7 @@ app.post("/batch-raffle", validateApiKey, async (req, res) => {
 });
 
 // GET /api/limits - Get contract limits and capabilities
-app.get("/limits", validateApiKey, async (req, res) => {
+app.get("/api/limits", validateApiKey, async (req, res) => {
     try {
         const { contractId } = req.query;
         if (!contractId) {
@@ -196,7 +196,7 @@ app.get("/limits", validateApiKey, async (req, res) => {
 });
 
 // POST /api/dice - Roll dice for dice games
-app.post("/dice", validateApiKey, async (req, res) => {
+app.post("/api/dice", validateApiKey, async (req, res) => {
     try {
         const { numDice, sides, contractId } = req.body;
         if (!numDice || !sides || !contractId) {
@@ -214,7 +214,7 @@ app.post("/dice", validateApiKey, async (req, res) => {
 });
 
 // POST /api/cards - Draw cards from a deck
-app.post("/cards", validateApiKey, async (req, res) => {
+app.post("/api/cards", validateApiKey, async (req, res) => {
     try {
         const { numCards, contractId } = req.body;
         if (!numCards || !contractId) {
@@ -232,7 +232,7 @@ app.post("/cards", validateApiKey, async (req, res) => {
 });
 
 // GET /api/game-config - Get configuration for a specific game type
-app.get("/game-config", validateApiKey, async (req, res) => {
+app.get("/api/game-config", validateApiKey, async (req, res) => {
     try {
         const { gameType, contractId } = req.query;
         if (!gameType || !contractId) {
@@ -250,7 +250,7 @@ app.get("/game-config", validateApiKey, async (req, res) => {
 });
 
 // Health check endpoint
-app.get("/health", (req, res) => {
+app.get("/api/health", (req, res) => {
     res.json({ status: "healthy", timestamp: new Date().toISOString() });
 });
 
