@@ -1,5 +1,5 @@
 // Vercel serverless function for the NEAR Contest API
-const { connect, keyStores } = require("near-api-js");
+const { connect, keyStores, utils } = require("near-api-js");
 const express = require("express");
 const cors = require("cors");
 
@@ -24,20 +24,49 @@ function validateApiKey(req, res, next) {
     next();
 }
 
-// NEAR connection configuration
+// NEAR connection configuration from environment variables
 const nearConfig = {
-    networkId: "testnet",
-    nodeUrl: "https://neart.lava.build",
-    walletUrl: "https://wallet.testnet.near.org",
-    helperUrl: "https://helper.testnet.near.org",
-    explorerUrl: "https://explorer.testnet.near.org",
+    networkId: process.env.NEAR_NETWORK || "testnet",
+    nodeUrl: process.env.NEAR_NODE_URL || "https://neart.lava.build",
+    walletUrl: process.env.NEAR_WALLET_URL || "https://wallet.testnet.near.org",
+    helperUrl: process.env.NEAR_HELPER_URL || "https://helper.testnet.near.org",
+    explorerUrl: process.env.NEAR_EXPLORER_URL || "https://explorer.testnet.near.org",
 };
+
+// Get NEAR account ID from environment
+const NEAR_ACCOUNT_ID = process.env.NEAR_ACCOUNT_ID;
+
+if (!NEAR_ACCOUNT_ID) {
+    console.error("NEAR_ACCOUNT_ID not configured in environment variables");
+}
 
 // Initialize NEAR connection
 async function initNear() {
     const keyStore = new keyStores.InMemoryKeyStore();
+    
+    // If private key is provided, add it to the keystore
+    if (process.env.NEAR_PRIVATE_KEY && NEAR_ACCOUNT_ID) {
+        const keyPair = utils.KeyPair.fromString(process.env.NEAR_PRIVATE_KEY);
+        await keyStore.setKey(nearConfig.networkId, NEAR_ACCOUNT_ID, keyPair);
+    }
+    
     const near = await connect({ ...nearConfig, keyStore });
     return near;
+}
+
+// Get NEAR account with error handling
+async function getNearAccount(near) {
+    if (!NEAR_ACCOUNT_ID) {
+        throw new Error("NEAR_ACCOUNT_ID environment variable is not set");
+    }
+    
+    try {
+        const account = await near.account(NEAR_ACCOUNT_ID);
+        return account;
+    } catch (error) {
+        console.error("Failed to get NEAR account:", error);
+        throw new Error(`Failed to access NEAR account: ${error.message}`);
+    }
 }
 
 // Contest contract interface
@@ -120,7 +149,7 @@ app.post("/api/raffle", validateApiKey, async (req, res) => {
             return res.status(400).json({ error: "Missing required parameters" });
         }
         const near = await initNear();
-        const account = await near.account("randomizer.testnet");
+        const account = await getNearAccount(near);
         const contract = new ContestContract(account, contractId);
         const isValid = await contract.validateParticipants(participants);
         if (!isValid) {
@@ -142,7 +171,7 @@ app.post("/api/outcome", validateApiKey, async (req, res) => {
             return res.status(400).json({ error: "Missing required parameters" });
         }
         const near = await initNear();
-        const account = await near.account("randomizer.testnet");
+        const account = await getNearAccount(near);
         const contract = new ContestContract(account, contractId);
         const result = await contract.randomizeOutcome(outcomes);
         res.json({ success: true, result });
@@ -160,7 +189,7 @@ app.post("/api/batch-raffle", validateApiKey, async (req, res) => {
             return res.status(400).json({ error: "Missing required parameters" });
         }
         const near = await initNear();
-        const account = await near.account("randomizer.testnet");
+        const account = await getNearAccount(near);
         const contract = new ContestContract(account, contractId);
         const result = await contract.batchWeightedRaffle(participants, winnersPerBatch, batchSize);
         res.json({ success: true, result });
@@ -178,7 +207,7 @@ app.get("/api/limits", validateApiKey, async (req, res) => {
             return res.status(400).json({ error: "Missing contractId parameter" });
         }
         const near = await initNear();
-        const account = await near.account("randomizer.testnet");
+        const account = await getNearAccount(near);
         const contract = new ContestContract(account, contractId);
         const maxParticipants = await contract.getMaxParticipants();
         res.json({ 
@@ -203,7 +232,7 @@ app.post("/api/dice", validateApiKey, async (req, res) => {
             return res.status(400).json({ error: "Missing required parameters" });
         }
         const near = await initNear();
-        const account = await near.account("randomizer.testnet");
+        const account = await getNearAccount(near);
         const contract = new ContestContract(account, contractId);
         const result = await contract.rollDice(numDice, sides);
         res.json({ success: true, result });
@@ -221,7 +250,7 @@ app.post("/api/cards", validateApiKey, async (req, res) => {
             return res.status(400).json({ error: "Missing required parameters" });
         }
         const near = await initNear();
-        const account = await near.account("randomizer.testnet");
+        const account = await getNearAccount(near);
         const contract = new ContestContract(account, contractId);
         const result = await contract.drawCards(numCards);
         res.json({ success: true, result });
@@ -239,7 +268,7 @@ app.get("/api/game-config", validateApiKey, async (req, res) => {
             return res.status(400).json({ error: "Missing required parameters" });
         }
         const near = await initNear();
-        const account = await near.account("randomizer.testnet");
+        const account = await getNearAccount(near);
         const contract = new ContestContract(account, contractId);
         const result = await contract.getGameConfig(gameType);
         res.json({ success: true, result });
