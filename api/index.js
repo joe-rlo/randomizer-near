@@ -69,6 +69,48 @@ async function getNearAccount(near) {
     }
 }
 
+// Parse NEAR function call result from transaction
+function parseTransactionResult(transactionResult) {
+    try {
+        // Try top-level status first
+        if (transactionResult.status?.SuccessValue) {
+            const base64Value = transactionResult.status.SuccessValue;
+            const decoded = Buffer.from(base64Value, 'base64').toString('utf-8');
+            return JSON.parse(decoded);
+        }
+        
+        // Extract the result from receipts_outcome
+        const receiptsOutcome = transactionResult.receipts_outcome || [];
+        const resultReceipt = receiptsOutcome.find(receipt => 
+            receipt.outcome && 
+            receipt.outcome.status && 
+            receipt.outcome.status.SuccessValue
+        );
+        
+        if (resultReceipt) {
+            // Decode base64 value
+            const base64Value = resultReceipt.outcome.status.SuccessValue;
+            const decoded = Buffer.from(base64Value, 'base64').toString('utf-8');
+            return JSON.parse(decoded);
+        }
+        
+        // If no SuccessValue found, check transaction_outcome
+        if (transactionResult.transaction_outcome?.outcome?.status?.SuccessValue) {
+            const base64Value = transactionResult.transaction_outcome.outcome.status.SuccessValue;
+            const decoded = Buffer.from(base64Value, 'base64').toString('utf-8');
+            return JSON.parse(decoded);
+        }
+        
+        // Return the full result if we can't parse it
+        console.warn("Could not find SuccessValue in transaction result, returning raw result");
+        return transactionResult;
+    } catch (error) {
+        console.error("Error parsing transaction result:", error);
+        // Return the raw result if parsing fails
+        return transactionResult;
+    }
+}
+
 // Contest contract interface
 class ContestContract {
     constructor(account, contractId) {
@@ -77,67 +119,95 @@ class ContestContract {
     }
 
     async weightedRaffle(participants, winners) {
-        return await this.account.functionCall({
+        const result = await this.account.functionCall({
             contractId: this.contractId,
             methodName: "weighted_raffle",
             args: { participants, winners },
         });
+        return parseTransactionResult(result);
     }
 
     async randomizeOutcome(outcomes) {
-        return await this.account.functionCall({
+        const result = await this.account.functionCall({
             contractId: this.contractId,
             methodName: "randomize_outcome",
             args: { outcomes },
         });
+        return parseTransactionResult(result);
     }
 
     async batchWeightedRaffle(participants, winnersPerBatch, batchSize) {
-        return await this.account.functionCall({
+        const result = await this.account.functionCall({
             contractId: this.contractId,
             methodName: "batch_weighted_raffle",
             args: { participants, winners_per_batch: winnersPerBatch, batch_size: batchSize },
         });
+        return parseTransactionResult(result);
     }
 
     async validateParticipants(participants) {
-        return await this.account.functionCall({
+        const result = await this.account.functionCall({
             contractId: this.contractId,
             methodName: "validate_participants",
             args: { participants },
         });
+        return parseTransactionResult(result);
     }
 
     async getMaxParticipants() {
-        return await this.account.functionCall({
-            contractId: this.contractId,
-            methodName: "get_max_participants",
-            args: {},
-        });
+        // Use viewFunction for read-only operations
+        try {
+            return await this.account.viewFunction({
+                contractId: this.contractId,
+                methodName: "get_max_participants",
+                args: {},
+            });
+        } catch (error) {
+            // Fallback to functionCall if viewFunction doesn't work
+            const result = await this.account.functionCall({
+                contractId: this.contractId,
+                methodName: "get_max_participants",
+                args: {},
+            });
+            return parseTransactionResult(result);
+        }
     }
 
     async rollDice(numDice, sides) {
-        return await this.account.functionCall({
+        const result = await this.account.functionCall({
             contractId: this.contractId,
             methodName: "roll_dice",
             args: { num_dice: numDice, sides },
         });
+        return parseTransactionResult(result);
     }
 
     async drawCards(numCards) {
-        return await this.account.functionCall({
+        const result = await this.account.functionCall({
             contractId: this.contractId,
             methodName: "draw_cards",
             args: { num_cards: numCards },
         });
+        return parseTransactionResult(result);
     }
 
     async getGameConfig(gameType) {
-        return await this.account.functionCall({
-            contractId: this.contractId,
-            methodName: "get_game_config",
-            args: { game_type: gameType },
-        });
+        // Use viewFunction for read-only operations
+        try {
+            return await this.account.viewFunction({
+                contractId: this.contractId,
+                methodName: "get_game_config",
+                args: { game_type: gameType },
+            });
+        } catch (error) {
+            // Fallback to functionCall if viewFunction doesn't work
+            const result = await this.account.functionCall({
+                contractId: this.contractId,
+                methodName: "get_game_config",
+                args: { game_type: gameType },
+            });
+            return parseTransactionResult(result);
+        }
     }
 }
 
