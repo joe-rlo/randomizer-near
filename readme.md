@@ -6,9 +6,10 @@ A comprehensive NEAR Protocol smart contract middleware for multiple game types 
 
 The Game Randomizer Middleware implements multiple randomization systems for various game types:
 
+- **🎰 Slot Machines**: Generate weighted slot machine reels with customizable items
 - **🎲 Dice Games**: Roll multiple dice with custom sides
 - **🃏 Card Games**: Draw cards from standard 52-card deck
-- **🎰 Lotteries**: Weighted participant selection with optional weights
+- **🎫 Lotteries**: Weighted participant selection with optional weights
 - **🎯 Random Outcomes**: Select from predefined outcomes (Yes/No/Maybe, etc.)
 - **📦 Batch Processing**: Handle large participant lists efficiently
 - **⚙️ Game Configuration**: Support for different game types and rules
@@ -56,6 +57,20 @@ pub struct RaffleResult {
 pub struct OutcomeResult {
     pub selected_outcome: String,  // The randomly selected outcome
     pub total_outcomes: u32,       // Total number of possible outcomes
+}
+
+pub struct SlotRequest {
+    pub wallet_id: String,                    // Wallet ID of the player
+    pub round_id: String,                     // Round/Game ID for tracking
+    pub items: HashMap<String, u32>,          // Map of item names to their weights
+}
+
+pub struct SlotResult {
+    pub wallet_id: String,                    // Wallet ID of the player
+    pub round_id: String,                     // Round/Game ID
+    pub reels: Vec<Vec<String>>,              // Array of 5 reels, each with 3 positions
+    pub total_weight: u32,                    // Sum of all item weights
+    pub total_items: u32,                     // Number of unique items
 }
 ```
 
@@ -122,6 +137,42 @@ Draws cards from a standard 52-card deck.
 - Card games, poker, blackjack
 - Random card selection
 - Game mechanics requiring cards
+
+### `slot(request: SlotRequest) -> SlotResult`
+
+Generates slot machine reels with weighted random selection. Creates 5 reels with 3 positions each, where each position is randomly selected based on item weights.
+
+**Parameters:**
+- `request`: `SlotRequest` containing:
+  - `wallet_id`: Wallet ID of the player (e.g., "tg.near")
+  - `round_id`: Round/Game ID for tracking (e.g., "dgn_124")
+  - `items`: HashMap of item names to their weights (e.g., {"WILD": 1, "HEART": 10})
+
+**Returns:**
+- `SlotResult` with:
+  - `wallet_id`: The provided wallet ID
+  - `round_id`: The provided round ID
+  - `reels`: Array of 5 reels, each containing 3 randomly selected items
+  - `total_weight`: Sum of all item weights
+  - `total_items`: Number of unique items in the items map
+
+**Features:**
+- Weighted random selection: Items with higher weights have proportionally better chances
+- Fixed reel structure: Always generates 5 reels with 3 positions each (15 total selections)
+- Cryptographically secure: Uses NEAR's random seed for fair selection
+- Input validation: Ensures items map is not empty and all weights are greater than 0
+
+**How Weighted Selection Works:**
+- Each item's weight determines its probability of being selected
+- Example: If "HEART" has weight 10 and "WILD" has weight 1, "HEART" is 10x more likely to appear
+- Each reel position is independently selected using weighted randomization
+
+**Use Cases:**
+- Slot machine games
+- Loot box mechanics
+- Random reward systems
+- Casino-style games
+- Weighted random item generation
 
 ### `get_game_config(game_type: GameType) -> GameConfig`
 
@@ -220,6 +271,48 @@ let participants = vec![/* 10,000 wallet addresses */];
 let results = contract.batch_weighted_raffle(participants, 10, 1000);
 // Processes in batches of 1000, selecting 10 winners per batch
 ```
+
+### Slot Machine Reels
+```rust
+use std::collections::HashMap;
+
+let mut items = HashMap::new();
+items.insert("WILD".to_string(), 1);
+items.insert("SCROLL".to_string(), 1);
+items.insert("ACES".to_string(), 3);
+items.insert("LUCKY_7".to_string(), 3);
+items.insert("BLAST".to_string(), 4);
+items.insert("ZAP".to_string(), 6);
+items.insert("BUST".to_string(), 6);
+items.insert("CROWN".to_string(), 7);
+items.insert("DICE".to_string(), 10);
+items.insert("HEART".to_string(), 10);
+items.insert("GRAPES".to_string(), 10);
+items.insert("COIN".to_string(), 10);
+items.insert("ROCK_ON".to_string(), 10);
+
+let request = SlotRequest {
+    wallet_id: "tg.near".to_string(),
+    round_id: "dgn_124".to_string(),
+    items,
+};
+
+let result = contract.slot(request);
+// Returns SlotResult with 5 reels (each with 3 positions)
+// Example reels: [
+//   ["GRAPES", "HEART", "HEART"],
+//   ["LUCKY_7", "CROWN", "ROCK_ON"],
+//   ["LUCKY_7", "WILD", "WILD"],
+//   ["WILD", "BLAST", "LUCKY_7"],
+//   ["SCROLL", "HEART", "SCROLL"]
+// ]
+```
+
+In this example:
+- Total weight: 81 (sum of all item weights)
+- Items with weight 10 (DICE, HEART, GRAPES, COIN, ROCK_ON) each have ~12.3% chance per position
+- Items with weight 1 (WILD, SCROLL) each have ~1.2% chance per position
+- Each reel position is independently selected, so duplicates within a reel are possible
 
 ## Node.js API Endpoints
 
@@ -366,6 +459,36 @@ near call your-contract.testnet batch_weighted_raffle \
   --accountId your-account.testnet
 ```
 
+#### Slot Machine Reels
+```bash
+# Generate slot machine reels with weighted items
+near call random.degenarena.near slot \
+  '{
+    "request": {
+      "wallet_id": "tg.near",
+      "round_id": "dgn_124",
+      "items": {
+        "WILD": 1,
+        "SCROLL": 1,
+        "ACES": 3,
+        "LUCKY_7": 3,
+        "BLAST": 4,
+        "ZAP": 6,
+        "BUST": 6,
+        "CROWN": 7,
+        "DICE": 10,
+        "HEART": 10,
+        "GRAPES": 10,
+        "COIN": 10,
+        "ROCK_ON": 10
+      }
+    }
+  }' \
+  --accountId degenarena.near --networkId mainnet
+```
+
+**Note:** The `request` wrapper is required when calling the contract. The method returns 5 reels with 3 positions each, for a total of 15 randomly selected items based on their weights.
+
 #### Validation
 ```bash
 # Validate participants before processing
@@ -394,6 +517,7 @@ The contract includes comprehensive unit tests that verify:
 - Outcome randomization functionality
 - Batch processing for large lists
 - Participant validation (duplicates, zero weights, empty lists)
+- Slot machine reel generation with weighted items
 - Maximum participant limits
 - Error handling for edge cases
 - All functions return expected result types

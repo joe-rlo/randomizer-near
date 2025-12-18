@@ -61,6 +61,22 @@ pub struct CardResult {
     pub deck_size: u32,
 }
 
+#[near(serializers = [borsh, json])]
+pub struct SlotRequest {
+    pub wallet_id: String,
+    pub round_id: String,
+    pub items: HashMap<String, u32>,
+}
+
+#[near(serializers = [borsh, json])]
+pub struct SlotResult {
+    pub wallet_id: String,
+    pub round_id: String,
+    pub reels: Vec<Vec<String>>,
+    pub total_weight: u32,
+    pub total_items: u32,
+}
+
 #[near]
 impl Contract {
     #[init]
@@ -231,6 +247,72 @@ impl Contract {
             drawn_cards,
             remaining_cards: deck.len() as u32,
             deck_size: 52,
+        }
+    }
+
+    /// Generate slot machine reels with weighted random selection
+    /// Creates 5 reels with 3 positions each, selecting items based on their weights
+    pub fn slot(&self, request: SlotRequest) -> SlotResult {
+        if request.items.is_empty() {
+            env::panic_str("Items map cannot be empty");
+        }
+
+        // Validate all weights are greater than 0
+        for (item, weight) in &request.items {
+            if *weight == 0 {
+                env::panic_str(&format!("Item {} has zero weight", item));
+            }
+        }
+
+        // Convert items map to vectors for weighted selection
+        let items_vec: Vec<(String, u32)> = request.items.iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+        
+        let total_weight: u32 = items_vec.iter().map(|(_, weight)| *weight).sum();
+        let total_items = items_vec.len() as u32;
+
+        // Generate random seed
+        let seed: [u8; 32] = env::random_seed().try_into().unwrap();
+        let mut rng = ChaCha8Rng::from_seed(seed);
+
+        // Generate 5 reels with 3 positions each
+        let num_reels = 5;
+        let positions_per_reel = 3;
+        let mut reels: Vec<Vec<String>> = Vec::with_capacity(num_reels);
+
+        for _ in 0..num_reels {
+            let mut reel: Vec<String> = Vec::with_capacity(positions_per_reel);
+            
+            for _ in 0..positions_per_reel {
+                // Weighted random selection
+                let winning_ticket = rng.gen_range(0..total_weight);
+                let mut cumulative_weight = 0u32;
+                
+                let selected_item = items_vec
+                    .iter()
+                    .find_map(|(item, weight)| {
+                        cumulative_weight += *weight;
+                        if cumulative_weight > winning_ticket {
+                            Some(item.clone())
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap();
+                
+                reel.push(selected_item);
+            }
+            
+            reels.push(reel);
+        }
+
+        SlotResult {
+            wallet_id: request.wallet_id,
+            round_id: request.round_id,
+            reels,
+            total_weight,
+            total_items,
         }
     }
 
@@ -479,6 +561,57 @@ mod tests {
         assert_eq!(dice_config.max_participants, Some(100));
         assert!(!dice_config.allow_weights);
         assert!(dice_config.custom_rules.is_some());
+    }
+
+    #[test]
+    fn test_slot() {
+        let contract = setup_contract();
+        
+        let mut items = HashMap::new();
+        items.insert("WILD".to_string(), 1);
+        items.insert("SCROLL".to_string(), 1);
+        items.insert("ACES".to_string(), 3);
+        items.insert("LUCKY_7".to_string(), 3);
+        items.insert("BLAST".to_string(), 4);
+        items.insert("ZAP".to_string(), 6);
+        items.insert("BUST".to_string(), 6);
+        items.insert("CROWN".to_string(), 7);
+        items.insert("DICE".to_string(), 10);
+        items.insert("HEART".to_string(), 10);
+        items.insert("GRAPES".to_string(), 10);
+        items.insert("COIN".to_string(), 10);
+        items.insert("ROCK_ON".to_string(), 10);
+        
+        let request = SlotRequest {
+            wallet_id: "tg.near".to_string(),
+            round_id: "dgn_124".to_string(),
+            items,
+        };
+        
+        let result = contract.slot(request);
+        
+        assert_eq!(result.wallet_id, "tg.near");
+        assert_eq!(result.round_id, "dgn_124");
+        assert_eq!(result.reels.len(), 5); // 5 reels
+        assert_eq!(result.total_items, 13);
+        assert_eq!(result.total_weight, 81); // Sum of all weights: 1+1+3+3+4+6+6+7+10+10+10+10+10 = 81
+        
+        // Each reel should have 3 positions
+        for reel in &result.reels {
+            assert_eq!(reel.len(), 3);
+        }
+        
+        // All selected items should be from the items map
+        let valid_items: std::collections::HashSet<&str> = [
+            "WILD", "SCROLL", "ACES", "LUCKY_7", "BLAST", "ZAP", "BUST",
+            "CROWN", "DICE", "HEART", "GRAPES", "COIN", "ROCK_ON"
+        ].iter().cloned().collect();
+        
+        for reel in &result.reels {
+            for item in reel {
+                assert!(valid_items.contains(item.as_str()));
+            }
+        }
     }
 
     // Note: Input validation tests are commented out due to NEAR SDK test environment limitations
