@@ -3,10 +3,13 @@ use near_sdk::{near, env};
 use rand::prelude::*;
 use rand_chacha::ChaCha8Rng;
 use std::collections::HashMap;
+use sha2::{Sha256, Digest};
 
 #[near(contract_state)]
 #[derive(Default)]
 pub struct Contract {
+    crash_rounds: HashMap<String, CrashRound>,
+    mines_rounds: HashMap<String, MinesRound>,
 }
 
 #[near(serializers = [borsh, json])]
@@ -77,11 +80,181 @@ pub struct SlotResult {
     pub total_items: u32,
 }
 
+// Crash Game Data Structures
+#[near(serializers = [borsh, json])]
+pub struct CrashRoundStart {
+    pub round_id: String,
+    pub client_seed: String,
+    pub server_seed_hash: String,
+}
+
+#[near(serializers = [borsh, json])]
+pub struct CrashRoundReveal {
+    pub round_id: String,
+    pub server_seed: String,
+}
+
+#[near(serializers = [borsh, json])]
+pub struct CrashRoundResult {
+    pub round_id: String,
+    pub server_seed: String,
+    pub crash_point: f64,
+}
+
+#[near(serializers = [borsh, json])]
+#[derive(Clone)]
+pub struct CrashRound {
+    pub round_id: String,
+    pub client_seed: String,
+    pub server_seed_hash: String,
+    pub server_seed: Option<String>,
+    pub crash_point: Option<f64>,
+}
+
+// Mines Game Data Structures
+#[near(serializers = [borsh, json])]
+pub struct MinesRoundStart {
+    pub round_id: String,
+    pub client_seed: String,
+    pub server_seed_hash: String,
+    pub grid_size: u32,
+    pub num_mines: u32,
+}
+
+#[near(serializers = [borsh, json])]
+pub struct MinesRoundReveal {
+    pub round_id: String,
+    pub server_seed: String,
+}
+
+#[near(serializers = [borsh, json])]
+pub struct MinesRoundResult {
+    pub round_id: String,
+    pub server_seed: String,
+    pub mine_positions: Vec<u32>,
+    pub grid_size: u32,
+    pub num_mines: u32,
+}
+
+#[near(serializers = [borsh, json])]
+#[derive(Clone)]
+pub struct MinesRound {
+    pub round_id: String,
+    pub client_seed: String,
+    pub server_seed_hash: String,
+    pub grid_size: u32,
+    pub num_mines: u32,
+    pub server_seed: Option<String>,
+    pub mine_positions: Option<Vec<u32>>,
+}
+
 #[near]
 impl Contract {
     #[init]
     pub fn new() -> Self {
-        Self {}
+        Self {
+            crash_rounds: HashMap::new(),
+            mines_rounds: HashMap::new(),
+        }
+    }
+
+    /// Migration function - call this ONCE after deploying the updated contract
+    /// This handles the upgrade from empty state to state with crash_rounds and mines_rounds
+    #[init(ignore_state)]
+    pub fn migrate() -> Self {
+        // Old state was empty, so we just create new state with initialized fields
+        Self {
+            crash_rounds: HashMap::new(),
+            mines_rounds: HashMap::new(),
+        }
+    }
+
+    // Helper function to generate a random seed as hex string
+    fn generate_seed() -> String {
+        let seed: [u8; 32] = env::random_seed().try_into().unwrap();
+        format!("0x{}", hex::encode(seed))
+    }
+
+    // Helper function to compute SHA256 hash
+    fn sha256_hash(input: &[u8]) -> [u8; 32] {
+        let mut hasher = Sha256::new();
+        hasher.update(input);
+        hasher.finalize().into()
+    }
+
+    // Helper function to compute SHA256 hash from hex string and return hex
+    // Hashes the hex string as UTF-8 bytes (standard for provably fair games)
+    fn sha256_hash_hex(input: &str) -> String {
+        // Hash the input string as UTF-8 bytes
+        let hash = Self::sha256_hash(input.as_bytes());
+        format!("0x{}", hex::encode(hash))
+    }
+
+    // Helper function to calculate crash point from seeds
+    fn calculate_crash_point(client_seed: &str, server_seed: &str) -> f64 {
+        // Combine seeds: server_seed + client_seed
+        let combined = format!("{}{}", server_seed, client_seed);
+        let combined_bytes = combined.as_bytes();
+        
+        // Hash the combined seeds
+        let hash = Self::sha256_hash(combined_bytes);
+        
+        // Extract first 8 bytes as u64
+        let hash_value = u64::from_be_bytes([
+            hash[0], hash[1], hash[2], hash[3],
+            hash[4], hash[5], hash[6], hash[7],
+        ]);
+        
+        // Calculate crash point: 1.00 to 10.00 range
+        // Using modulo to get value in range [0, 900000]
+        let multiplier = (hash_value % 900000) as f64;
+        let crash_point = 1.0 + (multiplier / 100000.0);
+        
+        crash_point
+    }
+
+    // Helper function to generate mine positions from seeds
+    fn generate_mine_positions(
+        client_seed: &str,
+        server_seed: &str,
+        grid_size: u32,
+        num_mines: u32,
+    ) -> Vec<u32> {
+        // Combine seeds: server_seed + client_seed
+        let combined = format!("{}{}", server_seed, client_seed);
+        let combined_bytes = combined.as_bytes();
+        
+        // Hash the combined seeds
+        let hash = Self::sha256_hash(combined_bytes);
+        
+        // Create position array
+        let mut positions: Vec<u32> = (0..grid_size).collect();
+        let mut mine_positions = Vec::new();
+        
+        // Generate multiple hashes if needed
+        let mut hash_index = 0;
+        let mut hash_chain = hash.to_vec();
+        
+        for i in 0..num_mines {
+            if hash_index >= hash_chain.len() {
+                // Generate next hash in chain
+                let mut hasher = Sha256::new();
+                hasher.update(&hash_chain);
+                hash_chain = hasher.finalize().to_vec();
+                hash_index = 0;
+            }
+            
+            let remaining = (grid_size - i) as usize;
+            let selected_index = (hash_chain[hash_index] as usize) % remaining;
+            
+            let selected = positions.swap_remove(selected_index);
+            mine_positions.push(selected);
+            
+            hash_index += 1;
+        }
+        
+        mine_positions.sort();
+        mine_positions
     }
 
     /// Select winners from a list of wallet addresses with optional weights
@@ -313,6 +486,179 @@ impl Contract {
             reels,
             total_weight,
             total_items,
+        }
+    }
+
+    /// Start a new Crash game round
+    /// Accepts client_seed and server_seed_hash (generated off-chain)
+    /// Returns round_id, client_seed, and server_seed_hash for verification
+    pub fn start_crash_round(&mut self, request: CrashRoundStart) -> CrashRoundStart {
+        let id = request.round_id.clone();
+
+        // Check if round already exists
+        if self.crash_rounds.contains_key(&id) {
+            env::panic_str("Round ID already exists");
+        }
+
+        // Validate inputs
+        if request.client_seed.is_empty() {
+            env::panic_str("Client seed cannot be empty");
+        }
+        if request.server_seed_hash.is_empty() {
+            env::panic_str("Server seed hash cannot be empty");
+        }
+
+        // Store round (server_seed will be provided on reveal)
+        let round = CrashRound {
+            round_id: id.clone(),
+            client_seed: request.client_seed.clone(),
+            server_seed_hash: request.server_seed_hash.clone(),
+            server_seed: None, // Will be set on reveal
+            crash_point: None,
+        };
+        self.crash_rounds.insert(id.clone(), round);
+
+        CrashRoundStart {
+            round_id: id,
+            client_seed: request.client_seed,
+            server_seed_hash: request.server_seed_hash,
+        }
+    }
+
+    /// Reveal a Crash game round and calculate crash point
+    /// Verifies server_seed hash and calculates crash_point
+    pub fn reveal_crash_round(&mut self, reveal: CrashRoundReveal) -> CrashRoundResult {
+        let round_id = reveal.round_id;
+        
+        // Retrieve round
+        let mut round = self.crash_rounds.get(&round_id)
+            .ok_or_else(|| env::panic_str("Round not found"))
+            .unwrap()
+            .clone();
+
+        // Check if already revealed
+        if round.crash_point.is_some() {
+            env::panic_str("Round already revealed");
+        }
+
+        // Verify server_seed hash matches
+        let provided_hash = Self::sha256_hash_hex(&reveal.server_seed);
+        if provided_hash != round.server_seed_hash {
+            env::panic_str("Server seed hash mismatch");
+        }
+
+        // Calculate crash point
+        let crash_point = Self::calculate_crash_point(&round.client_seed, &reveal.server_seed);
+
+        // Update round
+        round.server_seed = Some(reveal.server_seed.clone());
+        round.crash_point = Some(crash_point);
+        self.crash_rounds.insert(round_id.clone(), round);
+
+        CrashRoundResult {
+            round_id,
+            server_seed: reveal.server_seed,
+            crash_point,
+        }
+    }
+
+    /// Start a new Mines game round
+    /// Accepts client_seed and server_seed_hash (generated off-chain)
+    /// Returns round_id, client_seed, and server_seed_hash for verification
+    pub fn start_mines_round(&mut self, request: MinesRoundStart) -> MinesRoundStart {
+        // Validate grid_size and num_mines
+        if request.grid_size == 0 {
+            env::panic_str("Grid size must be greater than 0");
+        }
+        if request.num_mines == 0 {
+            env::panic_str("Number of mines must be greater than 0");
+        }
+        if request.num_mines >= request.grid_size {
+            env::panic_str("Number of mines must be less than grid size");
+        }
+        if request.grid_size > 100 {
+            env::panic_str("Grid size cannot exceed 100");
+        }
+
+        // Check if round already exists
+        if self.mines_rounds.contains_key(&request.round_id) {
+            env::panic_str("Round ID already exists");
+        }
+
+        // Validate inputs
+        if request.client_seed.is_empty() {
+            env::panic_str("Client seed cannot be empty");
+        }
+        if request.server_seed_hash.is_empty() {
+            env::panic_str("Server seed hash cannot be empty");
+        }
+
+        // Store round (server_seed will be provided on reveal)
+        let round = MinesRound {
+            round_id: request.round_id.clone(),
+            client_seed: request.client_seed.clone(),
+            server_seed_hash: request.server_seed_hash.clone(),
+            grid_size: request.grid_size,
+            num_mines: request.num_mines,
+            server_seed: None, // Will be set on reveal
+            mine_positions: None,
+        };
+        self.mines_rounds.insert(request.round_id.clone(), round);
+
+        MinesRoundStart {
+            round_id: request.round_id,
+            client_seed: request.client_seed,
+            server_seed_hash: request.server_seed_hash,
+            grid_size: request.grid_size,
+            num_mines: request.num_mines,
+        }
+    }
+
+    /// Reveal a Mines game round and generate mine positions
+    /// Verifies server_seed hash and generates mine positions
+    pub fn reveal_mines_round(&mut self, reveal: MinesRoundReveal) -> MinesRoundResult {
+        let round_id = reveal.round_id;
+        
+        // Retrieve round
+        let mut round = self.mines_rounds.get(&round_id)
+            .ok_or_else(|| env::panic_str("Round not found"))
+            .unwrap()
+            .clone();
+
+        // Check if already revealed
+        if round.mine_positions.is_some() {
+            env::panic_str("Round already revealed");
+        }
+
+        // Verify server_seed hash matches
+        let provided_hash = Self::sha256_hash_hex(&reveal.server_seed);
+        if provided_hash != round.server_seed_hash {
+            env::panic_str("Server seed hash mismatch");
+        }
+
+        // Extract values before moving round
+        let grid_size = round.grid_size;
+        let num_mines = round.num_mines;
+
+        // Generate mine positions
+        let mine_positions = Self::generate_mine_positions(
+            &round.client_seed,
+            &reveal.server_seed,
+            grid_size,
+            num_mines,
+        );
+
+        // Update round
+        round.server_seed = Some(reveal.server_seed.clone());
+        round.mine_positions = Some(mine_positions.clone());
+        self.mines_rounds.insert(round_id.clone(), round);
+
+        MinesRoundResult {
+            round_id,
+            server_seed: reveal.server_seed,
+            mine_positions,
+            grid_size,
+            num_mines,
         }
     }
 

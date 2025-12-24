@@ -13,6 +13,8 @@ crate-type = ["cdylib", "rlib"]
 near-sdk = "5.4"
 rand = { version = "0.8.5", default-features = false }
 rand_chacha = "0.3"
+sha2 = "0.10"
+hex = "0.4"
 
 [dev-dependencies]
 near-sdk = { version = "5.5", features = ["unit-testing"] }

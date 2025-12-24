@@ -13,6 +13,8 @@ The Game Randomizer Middleware implements multiple randomization systems for var
 - **🎯 Random Outcomes**: Select from predefined outcomes (Yes/No/Maybe, etc.)
 - **📦 Batch Processing**: Handle large participant lists efficiently
 - **⚙️ Game Configuration**: Support for different game types and rules
+- **💥 Crash Game**: Provably fair crash game with client/server seed verification
+- **💣 Mines Game**: Provably fair mines game with verifiable mine positions
 
 This middleware is perfect for:
 
@@ -71,6 +73,46 @@ pub struct SlotResult {
     pub reels: Vec<Vec<String>>,              // Array of 5 reels, each with 3 positions
     pub total_weight: u32,                    // Sum of all item weights
     pub total_items: u32,                     // Number of unique items
+}
+
+// Crash Game Structures
+pub struct CrashRoundStart {
+    pub round_id: String,                     // Unique round identifier
+    pub client_seed: String,                  // Client-provided seed (hex format)
+    pub server_seed_hash: String,             // SHA256 hash of server seed (hex format)
+}
+
+pub struct CrashRoundReveal {
+    pub round_id: String,                     // Round identifier
+    pub server_seed: String,                  // Server seed to reveal (hex format)
+}
+
+pub struct CrashRoundResult {
+    pub round_id: String,                     // Round identifier
+    pub server_seed: String,                  // Revealed server seed
+    pub crash_point: f64,                     // Calculated crash multiplier (1.00-10.00)
+}
+
+// Mines Game Structures
+pub struct MinesRoundStart {
+    pub round_id: String,                     // Unique round identifier
+    pub client_seed: String,                  // Client-provided seed (hex format)
+    pub server_seed_hash: String,             // SHA256 hash of server seed (hex format)
+    pub grid_size: u32,                       // Total grid size (e.g., 25 for 5x5)
+    pub num_mines: u32,                       // Number of mines to place
+}
+
+pub struct MinesRoundReveal {
+    pub round_id: String,                     // Round identifier
+    pub server_seed: String,                  // Server seed to reveal (hex format)
+}
+
+pub struct MinesRoundResult {
+    pub round_id: String,                     // Round identifier
+    pub server_seed: String,                  // Revealed server seed
+    pub mine_positions: Vec<u32>,            // Array of grid indices where mines are placed
+    pub grid_size: u32,                       // Grid size
+    pub num_mines: u32,                       // Number of mines
 }
 ```
 
@@ -188,6 +230,111 @@ Gets configuration for a specific game type.
 - Game setup and validation
 - Understanding game constraints
 - Dynamic game configuration
+
+### `start_crash_round(request: CrashRoundStart) -> CrashRoundStart`
+
+Starts a new Crash game round with provably fair mechanics. Accepts client seed and server seed hash (generated off-chain).
+
+**Parameters:**
+- `request`: `CrashRoundStart` containing:
+  - `round_id`: Unique identifier for the round (e.g., "cr_124")
+  - `client_seed`: Client-provided seed in hex format (e.g., "0x8a7b7c89d2f4e1...")
+  - `server_seed_hash`: SHA256 hash of server seed in hex format (e.g., "0x8a7b7c89d2f4e1...")
+
+**Returns:**
+- `CrashRoundStart` with the same values (echoed back for verification)
+
+**Features:**
+- Provably fair: Server seed is committed via hash before game starts
+- Verifiable: Client can verify server seed hash matches on reveal
+- Secure: Uses SHA256 for cryptographic hash verification
+
+**Use Cases:**
+- Crash-style multiplier games
+- Provably fair gambling games
+- Transparent random number generation
+
+### `reveal_crash_round(reveal: CrashRoundReveal) -> CrashRoundResult`
+
+Reveals a Crash game round by providing the server seed and calculating the crash point.
+
+**Parameters:**
+- `reveal`: `CrashRoundReveal` containing:
+  - `round_id`: Round identifier
+  - `server_seed`: Server seed to reveal (must match stored hash)
+
+**Returns:**
+- `CrashRoundResult` with:
+  - `round_id`: Round identifier
+  - `server_seed`: Revealed server seed
+  - `crash_point`: Calculated crash multiplier (range: 1.00-10.00)
+
+**Verification:**
+- Verifies that SHA256(server_seed) matches stored server_seed_hash
+- Calculates crash_point deterministically from client_seed + server_seed
+- Ensures round hasn't been revealed already
+
+**Crash Point Formula:**
+- Combines server_seed + client_seed
+- Hashes with SHA256
+- Extracts first 8 bytes as u64
+- Calculates: `crash_point = 1.0 + ((hash_value % 900000) / 100000.0)`
+- Result range: [1.00, 10.00]
+
+### `start_mines_round(request: MinesRoundStart) -> MinesRoundStart`
+
+Starts a new Mines game round with provably fair mechanics. Accepts client seed, server seed hash, grid size, and number of mines.
+
+**Parameters:**
+- `request`: `MinesRoundStart` containing:
+  - `round_id`: Unique identifier for the round (e.g., "mn_456")
+  - `client_seed`: Client-provided seed in hex format
+  - `server_seed_hash`: SHA256 hash of server seed in hex format
+  - `grid_size`: Total number of grid positions (e.g., 25 for 5x5 grid, max 100)
+  - `num_mines`: Number of mines to place (must be less than grid_size)
+
+**Returns:**
+- `MinesRoundStart` with the same values (echoed back for verification)
+
+**Validation:**
+- Grid size must be > 0 and ≤ 100
+- Number of mines must be > 0 and < grid_size
+- Client seed and server seed hash cannot be empty
+
+**Use Cases:**
+- Minesweeper-style games
+- Grid-based provably fair games
+- Transparent mine placement
+
+### `reveal_mines_round(reveal: MinesRoundReveal) -> MinesRoundResult`
+
+Reveals a Mines game round by providing the server seed and generating mine positions.
+
+**Parameters:**
+- `reveal`: `MinesRoundReveal` containing:
+  - `round_id`: Round identifier
+  - `server_seed`: Server seed to reveal (must match stored hash)
+
+**Returns:**
+- `MinesRoundResult` with:
+  - `round_id`: Round identifier
+  - `server_seed`: Revealed server seed
+  - `mine_positions`: Array of grid indices (0-based) where mines are placed
+  - `grid_size`: Grid size
+  - `num_mines`: Number of mines
+
+**Verification:**
+- Verifies that SHA256(server_seed) matches stored server_seed_hash
+- Generates mine positions deterministically from client_seed + server_seed
+- Ensures all positions are unique and within grid bounds
+- Ensures round hasn't been revealed already
+
+**Mine Position Generation:**
+- Combines server_seed + client_seed
+- Hashes with SHA256
+- Uses hash bytes to deterministically select unique grid positions
+- Uses hash chain if more randomness is needed
+- Returns sorted array of mine positions
 
 ### `batch_weighted_raffle(participants: Vec<Participant>, winners_per_batch: u32, batch_size: u32) -> Vec<RaffleResult>`
 
@@ -314,6 +461,80 @@ In this example:
 - Items with weight 1 (WILD, SCROLL) each have ~1.2% chance per position
 - Each reel position is independently selected, so duplicates within a reel are possible
 
+### Crash Game (Provably Fair)
+```rust
+// Step 1: Start a round (off-chain generates seeds)
+let start_request = CrashRoundStart {
+    round_id: "cr_124".to_string(),
+    client_seed: "0x8a7b7c89d2f4e1a3b5c7d9e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2".to_string(),
+    server_seed_hash: "0x9b8c7d90e3f5a2b4c6d8e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2".to_string(),
+};
+
+let start_result = contract.start_crash_round(start_request);
+// Returns: CrashRoundStart with round_id, client_seed, server_seed_hash
+
+// Step 2: After game completes, reveal the result
+let reveal_request = CrashRoundReveal {
+    round_id: "cr_124".to_string(),
+    server_seed: "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3".to_string(),
+};
+
+let reveal_result = contract.reveal_crash_round(reveal_request);
+// Returns: CrashRoundResult with:
+//   - server_seed: "0x1a2b3c4d..."
+//   - crash_point: 2.34 (example value, range: 1.00-10.00)
+```
+
+**Provably Fair Flow:**
+1. **Off-chain**: Generate random `server_seed` and `client_seed`
+2. **Off-chain**: Calculate `server_seed_hash = SHA256(server_seed)`
+3. **On-chain**: Call `start_crash_round` with `client_seed` and `server_seed_hash`
+4. **Game plays**: Players bet based on the multiplier
+5. **After game**: Call `reveal_crash_round` with `server_seed`
+6. **Verification**: Contract verifies hash matches and calculates `crash_point`
+7. **Client verification**: Client can verify by:
+   - Checking `SHA256(server_seed) == server_seed_hash`
+   - Recalculating `crash_point` using same formula
+
+### Mines Game (Provably Fair)
+```rust
+// Step 1: Start a round (off-chain generates seeds)
+let start_request = MinesRoundStart {
+    round_id: "mn_456".to_string(),
+    client_seed: "0x8a7b7c89d2f4e1a3b5c7d9e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2".to_string(),
+    server_seed_hash: "0x9b8c7d90e3f5a2b4c6d8e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2".to_string(),
+    grid_size: 25,  // 5x5 grid
+    num_mines: 5,   // 5 mines
+};
+
+let start_result = contract.start_mines_round(start_request);
+// Returns: MinesRoundStart with round_id, client_seed, server_seed_hash, grid_size, num_mines
+
+// Step 2: After game completes, reveal the mine positions
+let reveal_request = MinesRoundReveal {
+    round_id: "mn_456".to_string(),
+    server_seed: "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3".to_string(),
+};
+
+let reveal_result = contract.reveal_mines_round(reveal_request);
+// Returns: MinesRoundResult with:
+//   - server_seed: "0x1a2b3c4d..."
+//   - mine_positions: [3, 7, 12, 18, 22] (example positions, 0-based indices)
+//   - grid_size: 25
+//   - num_mines: 5
+```
+
+**Provably Fair Flow:**
+1. **Off-chain**: Generate random `server_seed` and `client_seed`
+2. **Off-chain**: Calculate `server_seed_hash = SHA256(server_seed)`
+3. **On-chain**: Call `start_mines_round` with seeds, grid_size, and num_mines
+4. **Game plays**: Players select grid positions
+5. **After game**: Call `reveal_mines_round` with `server_seed`
+6. **Verification**: Contract verifies hash matches and generates mine positions
+7. **Client verification**: Client can verify by:
+   - Checking `SHA256(server_seed) == server_seed_hash`
+   - Regenerating `mine_positions` using same formula
+
 ## Node.js API Endpoints
 
 The contract includes a complete Node.js API example (`endpoint-example.js`) with the following endpoints:
@@ -355,6 +576,110 @@ Process large participant lists in batches.
   "winnersPerBatch": 10,
   "batchSize": 1000,
   "contractId": "your-contract.testnet"
+}
+```
+
+### POST /api/crash/start
+Start a new Crash game round.
+
+**Request Body:**
+```json
+{
+  "round_id": "cr_124",
+  "client_seed": "0x8a7b7c89d2f4e1a3b5c7d9e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2",
+  "server_seed_hash": "0x9b8c7d90e3f5a2b4c6d8e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2",
+  "contractId": "your-contract.testnet"
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "result": {
+    "round_id": "cr_124",
+    "client_seed": "0x8a7b7c89d2f4e1a3b5c7d9e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2",
+    "server_seed_hash": "0x9b8c7d90e3f5a2b4c6d8e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2"
+  }
+}
+```
+
+### POST /api/crash/reveal
+Reveal a Crash game round and get the crash point.
+
+**Request Body:**
+```json
+{
+  "round_id": "cr_124",
+  "server_seed": "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3",
+  "contractId": "your-contract.testnet"
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "result": {
+    "round_id": "cr_124",
+    "server_seed": "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3",
+    "crash_point": 2.34
+  }
+}
+```
+
+### POST /api/mines/start
+Start a new Mines game round.
+
+**Request Body:**
+```json
+{
+  "round_id": "mn_456",
+  "client_seed": "0x8a7b7c89d2f4e1a3b5c7d9e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2",
+  "server_seed_hash": "0x9b8c7d90e3f5a2b4c6d8e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2",
+  "grid_size": 25,
+  "num_mines": 5,
+  "contractId": "your-contract.testnet"
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "result": {
+    "round_id": "mn_456",
+    "client_seed": "0x8a7b7c89d2f4e1a3b5c7d9e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2",
+    "server_seed_hash": "0x9b8c7d90e3f5a2b4c6d8e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2",
+    "grid_size": 25,
+    "num_mines": 5
+  }
+}
+```
+
+### POST /api/mines/reveal
+Reveal a Mines game round and get the mine positions.
+
+**Request Body:**
+```json
+{
+  "round_id": "mn_456",
+  "server_seed": "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3",
+  "contractId": "your-contract.testnet"
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "result": {
+    "round_id": "mn_456",
+    "server_seed": "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3",
+    "mine_positions": [3, 7, 12, 18, 22],
+    "grid_size": 25,
+    "num_mines": 5
+  }
 }
 ```
 
@@ -489,6 +814,76 @@ near call random.degenarena.near slot \
 
 **Note:** The `request` wrapper is required when calling the contract. The method returns 5 reels with 3 positions each, for a total of 15 randomly selected items based on their weights.
 
+#### Crash Game
+```bash
+# Step 1: Start a crash round
+near call your-contract.testnet start_crash_round \
+  '{
+    "request": {
+      "round_id": "cr_124",
+      "client_seed": "0x8a7b7c89d2f4e1a3b5c7d9e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2",
+      "server_seed_hash": "0x9b8c7d90e3f5a2b4c6d8e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2"
+    }
+  }' \
+  --accountId your-account.testnet
+
+# Step 2: Reveal the crash round (after game completes)
+near call your-contract.testnet reveal_crash_round \
+  '{
+    "reveal": {
+      "round_id": "cr_124",
+      "server_seed": "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3"
+    }
+  }' \
+  --accountId your-account.testnet
+```
+
+**Response from reveal:**
+```json
+{
+  "round_id": "cr_124",
+  "server_seed": "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3",
+  "crash_point": 2.34
+}
+```
+
+#### Mines Game
+```bash
+# Step 1: Start a mines round
+near call your-contract.testnet start_mines_round \
+  '{
+    "request": {
+      "round_id": "mn_456",
+      "client_seed": "0x8a7b7c89d2f4e1a3b5c7d9e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2",
+      "server_seed_hash": "0x9b8c7d90e3f5a2b4c6d8e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2",
+      "grid_size": 25,
+      "num_mines": 5
+    }
+  }' \
+  --accountId your-account.testnet
+
+# Step 2: Reveal the mines round (after game completes)
+near call your-contract.testnet reveal_mines_round \
+  '{
+    "reveal": {
+      "round_id": "mn_456",
+      "server_seed": "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3"
+    }
+  }' \
+  --accountId your-account.testnet
+```
+
+**Response from reveal:**
+```json
+{
+  "round_id": "mn_456",
+  "server_seed": "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3",
+  "mine_positions": [3, 7, 12, 18, 22],
+  "grid_size": 25,
+  "num_mines": 5
+}
+```
+
 #### Validation
 ```bash
 # Validate participants before processing
@@ -503,6 +898,132 @@ near call your-contract.testnet validate_participants \
 near call your-contract.testnet get_max_participants \
   --accountId your-account.testnet
 ```
+
+## Provably Fair Verification
+
+Both Crash and Mines games implement provably fair mechanics, allowing players to verify game results independently.
+
+### How Provably Fair Works
+
+1. **Commitment Phase**: Server seed is hashed (SHA256) and stored on-chain before the game starts
+2. **Game Phase**: Players play the game using the committed hash
+3. **Reveal Phase**: Server seed is revealed and verified against the stored hash
+4. **Verification**: Results are calculated deterministically from both seeds
+
+### Client-Side Verification
+
+#### Crash Game Verification
+
+```javascript
+const crypto = require('crypto');
+
+// Step 1: Verify server seed hash
+function verifyServerSeedHash(serverSeed, serverSeedHash) {
+  const hash = crypto.createHash('sha256').update(serverSeed).digest('hex');
+  return `0x${hash}` === serverSeedHash;
+}
+
+// Step 2: Calculate crash point (must match on-chain calculation)
+function calculateCrashPoint(clientSeed, serverSeed) {
+  const combined = serverSeed + clientSeed;
+  const hash = crypto.createHash('sha256').update(combined).digest();
+  
+  // Extract first 8 bytes as BigInt
+  const hashValue = BigInt('0x' + hash.slice(0, 8).toString('hex'));
+  
+  // Calculate crash point: 1.00 to 10.00
+  const multiplier = Number(hashValue % 900000n);
+  const crashPoint = 1.0 + (multiplier / 100000.0);
+  
+  return crashPoint;
+}
+
+// Example usage
+const serverSeed = "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3";
+const serverSeedHash = "0x9b8c7d90e3f5a2b4c6d8e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2";
+const clientSeed = "0x8a7b7c89d2f4e1a3b5c7d9e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2";
+
+// Verify hash matches
+if (verifyServerSeedHash(serverSeed, serverSeedHash)) {
+  console.log("✓ Server seed hash verified");
+  
+  // Calculate crash point
+  const crashPoint = calculateCrashPoint(clientSeed, serverSeed);
+  console.log(`Calculated crash point: ${crashPoint}`);
+  
+  // Compare with on-chain result
+  // If they match, the game is provably fair!
+}
+```
+
+#### Mines Game Verification
+
+```javascript
+const crypto = require('crypto');
+
+// Step 1: Verify server seed hash (same as Crash)
+function verifyServerSeedHash(serverSeed, serverSeedHash) {
+  const hash = crypto.createHash('sha256').update(serverSeed).digest('hex');
+  return `0x${hash}` === serverSeedHash;
+}
+
+// Step 2: Generate mine positions (must match on-chain calculation)
+function generateMinePositions(clientSeed, serverSeed, gridSize, numMines) {
+  const combined = serverSeed + clientSeed;
+  let hash = crypto.createHash('sha256').update(combined).digest();
+  
+  const positions = Array.from({ length: gridSize }, (_, i) => i);
+  const minePositions = [];
+  let hashIndex = 0;
+  let hashChain = Array.from(hash);
+  
+  for (let i = 0; i < numMines; i++) {
+    if (hashIndex >= hashChain.length) {
+      // Generate next hash in chain
+      hash = crypto.createHash('sha256').update(Buffer.from(hashChain)).digest();
+      hashChain = Array.from(hash);
+      hashIndex = 0;
+    }
+    
+    const remaining = gridSize - i;
+    const selectedIndex = hashChain[hashIndex] % remaining;
+    
+    const selected = positions.splice(selectedIndex, 1)[0];
+    minePositions.push(selected);
+    
+    hashIndex++;
+  }
+  
+  return minePositions.sort((a, b) => a - b);
+}
+
+// Example usage
+const serverSeed = "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3";
+const serverSeedHash = "0x9b8c7d90e3f5a2b4c6d8e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2";
+const clientSeed = "0x8a7b7c89d2f4e1a3b5c7d9e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2";
+const gridSize = 25;
+const numMines = 5;
+
+// Verify hash matches
+if (verifyServerSeedHash(serverSeed, serverSeedHash)) {
+  console.log("✓ Server seed hash verified");
+  
+  // Generate mine positions
+  const minePositions = generateMinePositions(clientSeed, serverSeed, gridSize, numMines);
+  console.log(`Calculated mine positions: [${minePositions.join(', ')}]`);
+  
+  // Compare with on-chain result
+  // If they match, the game is provably fair!
+}
+```
+
+### Important Notes
+
+- **Seed Format**: All seeds should be in hex format with `0x` prefix
+- **Hash Algorithm**: Both on-chain and off-chain must use SHA256
+- **Deterministic**: Same seeds always produce same results
+- **Verification**: Always verify `server_seed_hash` before trusting results
+- **Formula Consistency**: Off-chain verification must use identical formulas
 
 ## Testing
 
@@ -521,6 +1042,9 @@ The contract includes comprehensive unit tests that verify:
 - Maximum participant limits
 - Error handling for edge cases
 - All functions return expected result types
+- Crash game round creation and revelation
+- Mines game round creation and revelation
+- Hash verification for provably fair games
 
 ## Performance & Scalability
 
@@ -550,12 +1074,17 @@ The contract includes comprehensive unit tests that verify:
 - **No State**: Contract is stateless, reducing attack surface
 - **Duplicate Prevention**: Winners removed from pool to prevent duplicates
 - **Weight Validation**: Prevents zero weights and invalid inputs
+- **Provably Fair**: Crash and Mines games use SHA256 hashing for verifiable fairness
+- **Hash Verification**: Server seeds are committed via hash before reveal, preventing manipulation
+- **Deterministic Results**: Same seeds always produce same results, enabling client-side verification
 
 ## Dependencies
 
-- `near-sdk = "5.2.0"` - NEAR Protocol SDK
+- `near-sdk = "5.4"` - NEAR Protocol SDK
 - `rand = "0.8.5"` - Random number generation
 - `rand_chacha = "0.3"` - ChaCha8 RNG for deterministic randomness
+- `sha2 = "0.10"` - SHA256 hashing for provably fair games
+- `hex = "0.4"` - Hex encoding/decoding for seed handling
 - `serde = "1.0"` - Serialization support for JSON responses
 
 ## Node.js API Setup

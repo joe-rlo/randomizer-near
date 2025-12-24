@@ -215,10 +215,12 @@ dependencies = [
 name = "contest"
 version = "0.1.0"
 dependencies = [
+ "hex",
  "near-sdk",
  "rand",
  "rand_chacha",
  "serde_json",
+ "sha2",
  "tokio",
 ]
 
