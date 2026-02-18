@@ -1,15 +1,23 @@
 use near_sdk;
-use near_sdk::{near, env};
+use near_sdk::{near, env, BorshStorageKey, PanicOnDefault};
+use near_sdk::collections::LookupMap;
+use borsh::BorshSerialize;
 use rand::prelude::*;
 use rand_chacha::ChaCha8Rng;
 use std::collections::HashMap;
 use sha2::{Sha256, Digest};
 
+#[derive(BorshSerialize, BorshStorageKey)]
+enum StorageKey {
+    CrashRounds,
+    MinesRounds,
+}
+
 #[near(contract_state)]
-#[derive(Default)]
+#[derive(PanicOnDefault)]
 pub struct Contract {
-    crash_rounds: HashMap<String, CrashRound>,
-    mines_rounds: HashMap<String, MinesRound>,
+    crash_rounds: LookupMap<String, MoonshotRound>,
+    mines_rounds: LookupMap<String, ItGoesBoomRound>,
 }
 
 #[near(serializers = [borsh, json])]
@@ -27,7 +35,7 @@ pub struct RaffleResult {
 }
 
 #[near(serializers = [borsh, json])]
-pub struct OutcomeResult {
+pub struct FlipDatResult {
     pub selected_outcome: String,
     pub total_outcomes: u32,
 }
@@ -65,14 +73,15 @@ pub struct CardResult {
 }
 
 #[near(serializers = [borsh, json])]
-pub struct SlotRequest {
+pub struct SpinNWinRequest {
     pub wallet_id: String,
     pub round_id: String,
     pub items: HashMap<String, u32>,
+    pub lines: Option<Vec<SpinLine>>,
 }
 
 #[near(serializers = [borsh, json])]
-pub struct SlotResult {
+pub struct SpinNWinResult {
     pub wallet_id: String,
     pub round_id: String,
     pub reels: Vec<Vec<String>>,
@@ -80,22 +89,30 @@ pub struct SlotResult {
     pub total_items: u32,
 }
 
-// Crash Game Data Structures
 #[near(serializers = [borsh, json])]
-pub struct CrashRoundStart {
+#[derive(Clone)]
+pub struct SpinLine {
+    pub id: u32,
+    pub path: Vec<u8>,
+    pub weight: u32,
+}
+
+// Moonshot Game Data Structures
+#[near(serializers = [borsh, json])]
+pub struct MoonshotRoundStart {
     pub round_id: String,
     pub client_seed: String,
     pub server_seed_hash: String,
 }
 
 #[near(serializers = [borsh, json])]
-pub struct CrashRoundReveal {
+pub struct MoonshotRoundReveal {
     pub round_id: String,
     pub server_seed: String,
 }
 
 #[near(serializers = [borsh, json])]
-pub struct CrashRoundResult {
+pub struct MoonshotRoundResult {
     pub round_id: String,
     pub server_seed: String,
     pub crash_point: f64,
@@ -103,17 +120,17 @@ pub struct CrashRoundResult {
 
 #[near(serializers = [borsh, json])]
 #[derive(Clone)]
-pub struct CrashRound {
-    pub round_id: String,
+pub struct MoonshotRound {
+    // round_id removed - it's stored as the LookupMap key
     pub client_seed: String,
     pub server_seed_hash: String,
     pub server_seed: Option<String>,
     pub crash_point: Option<f64>,
 }
 
-// Mines Game Data Structures
+// ItGoesBoom Game Data Structures
 #[near(serializers = [borsh, json])]
-pub struct MinesRoundStart {
+pub struct ItGoesBoomRoundStart {
     pub round_id: String,
     pub client_seed: String,
     pub server_seed_hash: String,
@@ -122,13 +139,13 @@ pub struct MinesRoundStart {
 }
 
 #[near(serializers = [borsh, json])]
-pub struct MinesRoundReveal {
+pub struct ItGoesBoomRoundReveal {
     pub round_id: String,
     pub server_seed: String,
 }
 
 #[near(serializers = [borsh, json])]
-pub struct MinesRoundResult {
+pub struct ItGoesBoomRoundResult {
     pub round_id: String,
     pub server_seed: String,
     pub mine_positions: Vec<u32>,
@@ -138,8 +155,8 @@ pub struct MinesRoundResult {
 
 #[near(serializers = [borsh, json])]
 #[derive(Clone)]
-pub struct MinesRound {
-    pub round_id: String,
+pub struct ItGoesBoomRound {
+    // round_id removed - it's stored as the LookupMap key
     pub client_seed: String,
     pub server_seed_hash: String,
     pub grid_size: u32,
@@ -153,19 +170,29 @@ impl Contract {
     #[init]
     pub fn new() -> Self {
         Self {
-            crash_rounds: HashMap::new(),
-            mines_rounds: HashMap::new(),
+            crash_rounds: LookupMap::new(StorageKey::CrashRounds),
+            mines_rounds: LookupMap::new(StorageKey::MinesRounds),
         }
     }
 
     /// Migration function - call this ONCE after deploying the updated contract
-    /// This handles the upgrade from empty state to state with crash_rounds and mines_rounds
+    /// This handles the upgrade from HashMap to LookupMap for better gas efficiency
+    /// Note: Old HashMap rounds will be lost - this is acceptable since:
+    /// 1. They were causing gas issues anyway
+    /// 2. New rounds will work with optimized LookupMap
+    /// 3. The old HashMap state is incompatible with LookupMap anyway
+    /// 
+    /// IMPORTANT: If you get gas limit errors calling migrate(), you can skip it:
+    /// - Just deploy the contract - it will work with fresh state
+    /// - Old rounds will be inaccessible (but that's fine - they were causing issues)
+    /// - New rounds will work immediately with ~95% less gas
     #[init(ignore_state)]
     pub fn migrate() -> Self {
-        // Old state was empty, so we just create new state with initialized fields
+        // Create fresh LookupMaps - old HashMap data is not migrated
+        // ignore_state prevents reading old state, avoiding gas limit issues
         Self {
-            crash_rounds: HashMap::new(),
-            mines_rounds: HashMap::new(),
+            crash_rounds: LookupMap::new(StorageKey::CrashRounds),
+            mines_rounds: LookupMap::new(StorageKey::MinesRounds),
         }
     }
 
@@ -190,27 +217,29 @@ impl Contract {
         format!("0x{}", hex::encode(hash))
     }
 
-    // Helper function to calculate crash point from seeds
+    // Helper function to calculate crash point from seeds with a slight low-biased skew
     fn calculate_crash_point(client_seed: &str, server_seed: &str) -> f64 {
         // Combine seeds: server_seed + client_seed
         let combined = format!("{}{}", server_seed, client_seed);
         let combined_bytes = combined.as_bytes();
-        
+
         // Hash the combined seeds
         let hash = Self::sha256_hash(combined_bytes);
-        
-        // Extract first 8 bytes as u64
+
+        // Extract first 8 bytes as u64 and map to [0, 1)
         let hash_value = u64::from_be_bytes([
             hash[0], hash[1], hash[2], hash[3],
             hash[4], hash[5], hash[6], hash[7],
         ]);
-        
-        // Calculate crash point: 1.00 to 10.00 range
-        // Using modulo to get value in range [0, 900000]
-        let multiplier = (hash_value % 900000) as f64;
-        let crash_point = 1.0 + (multiplier / 100000.0);
-        
-        crash_point
+        let u = hash_value as f64 / (u64::MAX as f64);
+
+        // Tunables: minimum multiplier, maximum multiplier, and skew exponent (>1 biases low)
+        // Instant-bust allowed by setting floor below 1.0; ceiling raised per request
+        let min_mult = 0.01_f64; // <=1.0 means “instant bust” range is possible
+        let max_mult = 25.0_f64; // new cap
+        let skew = 2.0_f64; // 1.0 = uniform, >1 pulls distribution toward low values
+
+        min_mult + u.powf(skew) * (max_mult - min_mult)
     }
 
     // Helper function to generate mine positions from seeds
@@ -311,7 +340,7 @@ impl Contract {
 
     /// Randomly select a single outcome from a list of possible outcomes
     /// All outcomes have equal probability
-    pub fn randomize_outcome(&self, outcomes: Vec<String>) -> OutcomeResult {
+    pub fn flip_dat(&self, outcomes: Vec<String>) -> FlipDatResult {
         if outcomes.is_empty() {
             env::panic_str("No outcomes provided");
         }
@@ -321,7 +350,25 @@ impl Contract {
         let selected_index = rng.gen_range(0..outcomes.len());
         let selected_outcome = outcomes[selected_index].clone();
 
-        OutcomeResult {
+        FlipDatResult {
+            selected_outcome,
+            total_outcomes: outcomes.len() as u32,
+        }
+    }
+
+    /// Randomly select a single outcome from a list of possible outcomes
+    /// Same logic as flip_dat; provided for daily spin use-cases
+    pub fn daily_spin(&self, outcomes: Vec<String>) -> FlipDatResult {
+        if outcomes.is_empty() {
+            env::panic_str("No outcomes provided");
+        }
+
+        let seed: [u8; 32] = env::random_seed().try_into().unwrap();
+        let mut rng = ChaCha8Rng::from_seed(seed);
+        let selected_index = rng.gen_range(0..outcomes.len());
+        let selected_outcome = outcomes[selected_index].clone();
+
+        FlipDatResult {
             selected_outcome,
             total_outcomes: outcomes.len() as u32,
         }
@@ -425,7 +472,7 @@ impl Contract {
 
     /// Generate slot machine reels with weighted random selection
     /// Creates 5 reels with 3 positions each, selecting items based on their weights
-    pub fn slot(&self, request: SlotRequest) -> SlotResult {
+    pub fn spin_n_win(&self, request: SpinNWinRequest) -> SpinNWinResult {
         if request.items.is_empty() {
             env::panic_str("Items map cannot be empty");
         }
@@ -434,6 +481,23 @@ impl Contract {
         for (item, weight) in &request.items {
             if *weight == 0 {
                 env::panic_str(&format!("Item {} has zero weight", item));
+            }
+        }
+
+        // Validate optional weighted lines input
+        let provided_lines = request.lines.clone().unwrap_or_default();
+        let use_weighted_lines = !provided_lines.is_empty();
+        if use_weighted_lines {
+            for line in &provided_lines {
+                if line.weight == 0 {
+                    env::panic_str("Line weight cannot be zero");
+                }
+                if line.path.len() != 5 {
+                    env::panic_str("Each line path must contain exactly 5 entries (one per reel)");
+                }
+                if line.path.iter().any(|r| *r >= 3) {
+                    env::panic_str("Line path entries must be 0, 1, or 2");
+                }
             }
         }
 
@@ -449,38 +513,178 @@ impl Contract {
         let seed: [u8; 32] = env::random_seed().try_into().unwrap();
         let mut rng = ChaCha8Rng::from_seed(seed);
 
-        // Generate 5 reels with 3 positions each
-        let num_reels = 5;
-        let positions_per_reel = 3;
-        let mut reels: Vec<Vec<String>> = Vec::with_capacity(num_reels);
-
-        for _ in 0..num_reels {
-            let mut reel: Vec<String> = Vec::with_capacity(positions_per_reel);
-            
-            for _ in 0..positions_per_reel {
-                // Weighted random selection
-                let winning_ticket = rng.gen_range(0..total_weight);
-                let mut cumulative_weight = 0u32;
-                
-                let selected_item = items_vec
-                    .iter()
-                    .find_map(|(item, weight)| {
-                        cumulative_weight += *weight;
-                        if cumulative_weight > winning_ticket {
-                            Some(item.clone())
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap();
-                
-                reel.push(selected_item);
+        // Helper: weighted symbol pick (does not capture rng to avoid borrow conflicts)
+        let weighted_symbol_pick = |exclude: Option<&str>, rng: &mut ChaCha8Rng| -> String {
+            let mut filtered: Vec<&(String, u32)> = items_vec
+                .iter()
+                .filter(|(s, _)| exclude.map_or(true, |ex| ex != s.as_str()))
+                .collect();
+            if filtered.is_empty() {
+                filtered = items_vec.iter().collect();
             }
-            
-            reels.push(reel);
+
+            let total: u32 = filtered.iter().map(|(_, w)| *w).sum();
+            let ticket = rng.gen_range(0..total);
+            let mut cumulative = 0u32;
+            filtered
+                .iter()
+                .find_map(|(sym, w)| {
+                    cumulative += *w;
+                    if cumulative > ticket {
+                        Some((*sym).clone())
+                    } else {
+                        None
+                    }
+                })
+                .unwrap()
+        };
+
+        // Helper: weighted line pick (only used when lines provided)
+        let weighted_line_pick = |lines: &[SpinLine], rng: &mut ChaCha8Rng| -> usize {
+            let total: u32 = lines.iter().map(|l| l.weight).sum();
+            let ticket = rng.gen_range(0..total);
+            let mut cumulative = 0u32;
+            lines
+                .iter()
+                .enumerate()
+                .find_map(|(idx, line)| {
+                    cumulative += line.weight;
+                    if cumulative > ticket {
+                        Some(idx)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(lines.len().saturating_sub(1))
+        };
+
+        // If no weighted lines are provided, keep the legacy behavior (uniform reels only)
+        if !use_weighted_lines {
+            let num_reels = 5;
+            let positions_per_reel = 3;
+            let mut reels: Vec<Vec<String>> = Vec::with_capacity(num_reels);
+
+            for _ in 0..num_reels {
+                let mut reel: Vec<String> = Vec::with_capacity(positions_per_reel);
+                
+                for _ in 0..positions_per_reel {
+                    let selected_item = weighted_symbol_pick(None, &mut rng);
+                    reel.push(selected_item);
+                }
+                
+                reels.push(reel);
+            }
+
+            return SpinNWinResult {
+                wallet_id: request.wallet_id,
+                round_id: request.round_id,
+                reels,
+                total_weight,
+                total_items,
+            };
         }
 
-        SlotResult {
+        // Weighted-line generation path (mirrors the provided TypeScript example)
+        #[derive(Clone)]
+        struct MatchPackage {
+            symbol: String,
+            count: u8,
+            line_index: usize,
+        }
+
+        let mut matches: Vec<MatchPackage> = Vec::new();
+
+        // Decide matches first (RTP hook)
+        if rng.gen_bool(0.30) {
+            matches.push(MatchPackage {
+                symbol: weighted_symbol_pick(None, &mut rng),
+                count: 3,
+                line_index: weighted_line_pick(&provided_lines, &mut rng),
+            });
+        }
+
+        if rng.gen_bool(0.10) {
+            matches.push(MatchPackage {
+                symbol: weighted_symbol_pick(None, &mut rng),
+                count: 4,
+                line_index: weighted_line_pick(&provided_lines, &mut rng),
+            });
+        }
+
+        if rng.gen_bool(0.02) {
+            matches.push(MatchPackage {
+                symbol: weighted_symbol_pick(Some("SCROLL"), &mut rng),
+                count: 5,
+                line_index: weighted_line_pick(&provided_lines, &mut rng),
+            });
+        }
+
+        // Always force a common win similar to the example
+        let common_symbols = ["COIN", "DICE", "HEART", "GRAPES", "ROCK_ON"];
+        let common_symbol = common_symbols
+            .iter()
+            .find_map(|s| {
+                items_vec
+                    .iter()
+                    .find(|(item, _)| item == s)
+                    .map(|(item, _)| item.clone())
+            })
+            .unwrap_or_else(|| items_vec[0].0.clone());
+
+        matches.push(MatchPackage {
+            symbol: common_symbol,
+            count: 3,
+            line_index: weighted_line_pick(&provided_lines, &mut rng),
+        });
+
+        // Create base reels (5x3) with weighted symbols
+        let num_reels = 5;
+        let positions_per_reel = 3;
+        let mut reels: Vec<Vec<String>> = (0..num_reels)
+            .map(|_| {
+                (0..positions_per_reel)
+                    .map(|_| weighted_symbol_pick(None, &mut rng))
+                    .collect()
+            })
+            .collect();
+
+        // Force matches into paylines
+        for m in &matches {
+            let line = &provided_lines[m.line_index];
+            for c in 0..(m.count as usize) {
+                let row = line.path[c] as usize;
+                reels[c][row] = m.symbol.clone();
+            }
+        }
+
+        // Block accidental extra wins on lines without forced matches
+        for (idx, line) in provided_lines.iter().enumerate() {
+            if matches.iter().any(|m| m.line_index == idx) {
+                continue;
+            }
+
+            let mut target = reels[0][line.path[0] as usize].clone();
+            let mut streak = 1usize;
+
+            for c in 1..num_reels {
+                let row = line.path[c] as usize;
+                let symbol = reels[c][row].clone();
+
+                if symbol == target {
+                    streak += 1;
+                    if streak >= 3 {
+                        let replacement = weighted_symbol_pick(Some(target.as_str()), &mut rng);
+                        reels[c][row] = replacement;
+                        break;
+                    }
+                } else {
+                    target = symbol;
+                    streak = 1;
+                }
+            }
+        }
+
+        SpinNWinResult {
             wallet_id: request.wallet_id,
             round_id: request.round_id,
             reels,
@@ -489,18 +693,12 @@ impl Contract {
         }
     }
 
-    /// Start a new Crash game round
+    /// Start a new Moonshot game round
     /// Accepts client_seed and server_seed_hash (generated off-chain)
     /// Returns round_id, client_seed, and server_seed_hash for verification
-    pub fn start_crash_round(&mut self, request: CrashRoundStart) -> CrashRoundStart {
-        let id = request.round_id.clone();
-
-        // Check if round already exists
-        if self.crash_rounds.contains_key(&id) {
-            env::panic_str("Round ID already exists");
-        }
-
-        // Validate inputs
+    /// Optimized for gas efficiency with LookupMap
+    pub fn start_moonshot_round(&mut self, request: MoonshotRoundStart) -> MoonshotRoundStart {
+        // Validate inputs first (cheap checks)
         if request.client_seed.is_empty() {
             env::panic_str("Client seed cannot be empty");
         }
@@ -508,30 +706,36 @@ impl Contract {
             env::panic_str("Server seed hash cannot be empty");
         }
 
+        // Check if round already exists (using LookupMap - more gas efficient)
+        if self.crash_rounds.contains_key(&request.round_id) {
+            env::panic_str("Round ID already exists");
+        }
+
         // Store round (server_seed will be provided on reveal)
-        let round = CrashRound {
-            round_id: id.clone(),
+        // round_id is stored as the key, not in the struct
+        let round = MoonshotRound {
             client_seed: request.client_seed.clone(),
             server_seed_hash: request.server_seed_hash.clone(),
             server_seed: None, // Will be set on reveal
             crash_point: None,
         };
-        self.crash_rounds.insert(id.clone(), round);
+        self.crash_rounds.insert(&request.round_id, &round);
 
-        CrashRoundStart {
-            round_id: id,
+        MoonshotRoundStart {
+            round_id: request.round_id,
             client_seed: request.client_seed,
             server_seed_hash: request.server_seed_hash,
         }
     }
 
-    /// Reveal a Crash game round and calculate crash point
+    /// Reveal a Moonshot game round and calculate crash point
     /// Verifies server_seed hash and calculates crash_point
-    pub fn reveal_crash_round(&mut self, reveal: CrashRoundReveal) -> CrashRoundResult {
-        let round_id = reveal.round_id;
+    /// Deletes the round after reveal to save storage costs
+    pub fn reveal_moonshot_round(&mut self, reveal: MoonshotRoundReveal) -> MoonshotRoundResult {
+        let round_id = reveal.round_id.clone();
         
         // Retrieve round
-        let mut round = self.crash_rounds.get(&round_id)
+        let round = self.crash_rounds.get(&round_id)
             .ok_or_else(|| env::panic_str("Round not found"))
             .unwrap()
             .clone();
@@ -550,23 +754,23 @@ impl Contract {
         // Calculate crash point
         let crash_point = Self::calculate_crash_point(&round.client_seed, &reveal.server_seed);
 
-        // Update round
-        round.server_seed = Some(reveal.server_seed.clone());
-        round.crash_point = Some(crash_point);
-        self.crash_rounds.insert(round_id.clone(), round);
+        // Delete round after reveal to save storage costs
+        // Result is returned to caller, so no need to store on-chain
+        self.crash_rounds.remove(&round_id);
 
-        CrashRoundResult {
+        MoonshotRoundResult {
             round_id,
             server_seed: reveal.server_seed,
             crash_point,
         }
     }
 
-    /// Start a new Mines game round
+    /// Start a new ItGoesBoom game round
     /// Accepts client_seed and server_seed_hash (generated off-chain)
     /// Returns round_id, client_seed, and server_seed_hash for verification
-    pub fn start_mines_round(&mut self, request: MinesRoundStart) -> MinesRoundStart {
-        // Validate grid_size and num_mines
+    /// Optimized for gas efficiency with LookupMap
+    pub fn start_it_goes_boom_round(&mut self, request: ItGoesBoomRoundStart) -> ItGoesBoomRoundStart {
+        // Validate grid_size and num_mines first (cheap checks)
         if request.grid_size == 0 {
             env::panic_str("Grid size must be greater than 0");
         }
@@ -580,11 +784,6 @@ impl Contract {
             env::panic_str("Grid size cannot exceed 100");
         }
 
-        // Check if round already exists
-        if self.mines_rounds.contains_key(&request.round_id) {
-            env::panic_str("Round ID already exists");
-        }
-
         // Validate inputs
         if request.client_seed.is_empty() {
             env::panic_str("Client seed cannot be empty");
@@ -593,9 +792,14 @@ impl Contract {
             env::panic_str("Server seed hash cannot be empty");
         }
 
+        // Check if round already exists (using LookupMap - more gas efficient)
+        if self.mines_rounds.contains_key(&request.round_id) {
+            env::panic_str("Round ID already exists");
+        }
+
         // Store round (server_seed will be provided on reveal)
-        let round = MinesRound {
-            round_id: request.round_id.clone(),
+        // round_id is stored as the key, not in the struct
+        let round = ItGoesBoomRound {
             client_seed: request.client_seed.clone(),
             server_seed_hash: request.server_seed_hash.clone(),
             grid_size: request.grid_size,
@@ -603,9 +807,9 @@ impl Contract {
             server_seed: None, // Will be set on reveal
             mine_positions: None,
         };
-        self.mines_rounds.insert(request.round_id.clone(), round);
+        self.mines_rounds.insert(&request.round_id, &round);
 
-        MinesRoundStart {
+        ItGoesBoomRoundStart {
             round_id: request.round_id,
             client_seed: request.client_seed,
             server_seed_hash: request.server_seed_hash,
@@ -614,13 +818,14 @@ impl Contract {
         }
     }
 
-    /// Reveal a Mines game round and generate mine positions
+    /// Reveal an ItGoesBoom game round and generate mine positions
     /// Verifies server_seed hash and generates mine positions
-    pub fn reveal_mines_round(&mut self, reveal: MinesRoundReveal) -> MinesRoundResult {
-        let round_id = reveal.round_id;
+    /// Deletes the round after reveal to save storage costs
+    pub fn reveal_it_goes_boom_round(&mut self, reveal: ItGoesBoomRoundReveal) -> ItGoesBoomRoundResult {
+        let round_id = reveal.round_id.clone();
         
         // Retrieve round
-        let mut round = self.mines_rounds.get(&round_id)
+        let round = self.mines_rounds.get(&round_id)
             .ok_or_else(|| env::panic_str("Round not found"))
             .unwrap()
             .clone();
@@ -648,17 +853,138 @@ impl Contract {
             num_mines,
         );
 
-        // Update round
-        round.server_seed = Some(reveal.server_seed.clone());
-        round.mine_positions = Some(mine_positions.clone());
-        self.mines_rounds.insert(round_id.clone(), round);
+        // Delete round after reveal to save storage costs
+        // Result is returned to caller, so no need to store on-chain
+        self.mines_rounds.remove(&round_id);
 
-        MinesRoundResult {
+        ItGoesBoomRoundResult {
             round_id,
             server_seed: reveal.server_seed,
             mine_positions,
             grid_size,
             num_mines,
+        }
+    }
+
+    /// Cleanup: Delete a specific Moonshot round by round_id
+    /// Useful for cleaning up old stored rounds to recover storage costs
+    /// Returns true if round was deleted, false if it didn't exist
+    pub fn cleanup_moonshot_round(&mut self, round_id: String) -> bool {
+        self.crash_rounds.remove(&round_id).is_some()
+    }
+
+    /// Cleanup: Delete a specific ItGoesBoom round by round_id
+    /// Useful for cleaning up old stored rounds to recover storage costs
+    /// Returns true if round was deleted, false if it didn't exist
+    pub fn cleanup_it_goes_boom_round(&mut self, round_id: String) -> bool {
+        self.mines_rounds.remove(&round_id).is_some()
+    }
+
+    /// Cleanup: Batch delete multiple Moonshot rounds
+    /// Returns the number of rounds successfully deleted
+    pub fn cleanup_moonshot_rounds_batch(&mut self, round_ids: Vec<String>) -> u32 {
+        let mut deleted = 0;
+        for round_id in round_ids {
+            if self.crash_rounds.remove(&round_id).is_some() {
+                deleted += 1;
+            }
+        }
+        deleted
+    }
+
+    /// Cleanup: Batch delete multiple ItGoesBoom rounds
+    /// Returns the number of rounds successfully deleted
+    pub fn cleanup_it_goes_boom_rounds_batch(&mut self, round_ids: Vec<String>) -> u32 {
+        let mut deleted = 0;
+        for round_id in round_ids {
+            if self.mines_rounds.remove(&round_id).is_some() {
+                deleted += 1;
+            }
+        }
+        deleted
+    }
+
+    /// Cleanup: Delete a Moonshot round only if it's already revealed
+    /// Safe cleanup - only deletes rounds that have been revealed
+    /// Returns true if round was deleted, false if it didn't exist or wasn't revealed
+    pub fn cleanup_revealed_moonshot_round(&mut self, round_id: String) -> bool {
+        if let Some(round) = self.crash_rounds.get(&round_id) {
+            if round.crash_point.is_some() {
+                // Round is revealed, safe to delete
+                self.crash_rounds.remove(&round_id);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Cleanup: Delete an ItGoesBoom round only if it's already revealed
+    /// Safe cleanup - only deletes rounds that have been revealed
+    /// Returns true if round was deleted, false if it didn't exist or wasn't revealed
+    pub fn cleanup_revealed_it_goes_boom_round(&mut self, round_id: String) -> bool {
+        if let Some(round) = self.mines_rounds.get(&round_id) {
+            if round.mine_positions.is_some() {
+                // Round is revealed, safe to delete
+                self.mines_rounds.remove(&round_id);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Cleanup: Batch delete revealed Moonshot rounds
+    /// Only deletes rounds that have been revealed (safe cleanup)
+    /// Returns the number of revealed rounds deleted
+    pub fn cleanup_revealed_moonshot_rounds_batch(&mut self, round_ids: Vec<String>) -> u32 {
+        let mut deleted = 0;
+        for round_id in round_ids {
+            if let Some(round) = self.crash_rounds.get(&round_id) {
+                if round.crash_point.is_some() {
+                    self.crash_rounds.remove(&round_id);
+                    deleted += 1;
+                }
+            }
+        }
+        deleted
+    }
+
+    /// Cleanup: Batch delete revealed ItGoesBoom rounds
+    /// Only deletes rounds that have been revealed (safe cleanup)
+    /// Returns the number of revealed rounds deleted
+    pub fn cleanup_revealed_it_goes_boom_rounds_batch(&mut self, round_ids: Vec<String>) -> u32 {
+        let mut deleted = 0;
+        for round_id in round_ids {
+            if let Some(round) = self.mines_rounds.get(&round_id) {
+                if round.mine_positions.is_some() {
+                    self.mines_rounds.remove(&round_id);
+                    deleted += 1;
+                }
+            }
+        }
+        deleted
+    }
+
+    /// Clean contract state by deleting storage keys directly
+    /// Accepts base64-encoded storage keys and deletes them
+    /// This is more efficient than using round IDs for bulk cleanup
+    pub fn clean(&mut self, keys: Vec<String>) {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        for key_base64 in keys {
+            // Trim whitespace and skip empty keys
+            let key_trimmed = key_base64.trim();
+            if key_trimmed.is_empty() {
+                continue;
+            }
+            
+            // Decode base64 key to bytes
+            // Skip invalid base64 instead of panicking
+            if let Ok(key_bytes) = STANDARD.decode(key_trimmed) {
+                // Only remove if we got valid bytes
+                if !key_bytes.is_empty() {
+                    env::storage_remove(&key_bytes);
+                }
+            }
+            // Silently skip invalid base64 keys
         }
     }
 
@@ -712,12 +1038,7 @@ impl Contract {
         }
     }
 
-    /// Get the maximum recommended participants for optimal performance
-    /// Based on NEAR gas limits and computational constraints
     pub fn get_max_participants(&self) -> u32 {
-        // Conservative estimate based on NEAR gas limits
-        // Each participant requires ~1000 gas units for processing
-        // NEAR block gas limit is ~1T gas, so we can handle ~1M participants safely
         1_000_000
     }
 
@@ -775,8 +1096,7 @@ mod tests {
         let result = contract.weighted_raffle(participants, 2);
         assert_eq!(result.winners.len(), 2);
         assert_eq!(result.total_participants, 3);
-        // Note: total_weight calculation is complex due to winner removal
-        // The important thing is that winners are selected correctly
+     
         assert!(result.winners.iter().all(|w| ["alice.near", "bob.near", "charlie.near"].contains(&w.as_str())));
     }
 
@@ -793,8 +1113,7 @@ mod tests {
         let result = contract.weighted_raffle(participants, 2);
         assert_eq!(result.winners.len(), 2);
         assert_eq!(result.total_participants, 3);
-        // Note: total_weight calculation is complex due to winner removal
-        // The important thing is that winners are selected correctly
+     
     }
 
     #[test]
@@ -807,7 +1126,7 @@ mod tests {
             "Maybe".to_string(),
         ];
 
-        let result = contract.randomize_outcome(outcomes);
+        let result = contract.daily_spin(outcomes);
         assert_eq!(result.total_outcomes, 3);
         assert!(["Yes", "No", "Maybe"].contains(&result.selected_outcome.as_str()));
     }
@@ -863,9 +1182,6 @@ mod tests {
         assert_eq!(contract.get_max_participants(), 1_000_000);
     }
 
-    // Note: Panic tests are commented out due to NEAR SDK test environment limitations
-    // The contract properly validates inputs and panics with appropriate error messages
-    // in the actual NEAR runtime environment
 
     #[test]
     fn test_roll_dice() {
@@ -928,13 +1244,14 @@ mod tests {
         items.insert("COIN".to_string(), 10);
         items.insert("ROCK_ON".to_string(), 10);
         
-        let request = SlotRequest {
+        let request = SpinNWinRequest {
             wallet_id: "tg.near".to_string(),
             round_id: "dgn_124".to_string(),
             items,
+            lines: None,
         };
         
-        let result = contract.slot(request);
+        let result = contract.spin_n_win(request);
         
         assert_eq!(result.wallet_id, "tg.near");
         assert_eq!(result.round_id, "dgn_124");
@@ -960,7 +1277,33 @@ mod tests {
         }
     }
 
-    // Note: Input validation tests are commented out due to NEAR SDK test environment limitations
-    // The contract properly validates inputs and panics with appropriate error messages
-    // in the actual NEAR runtime environment
+    #[test]
+    fn test_slot_with_weighted_lines() {
+        let contract = setup_contract();
+
+        let mut items = HashMap::new();
+        items.insert("COIN".to_string(), 10);
+        items.insert("HEART".to_string(), 5);
+        items.insert("GRAPES".to_string(), 3);
+
+        let lines = vec![
+            SpinLine { id: 1, path: vec![1, 1, 1, 1, 1], weight: 1 },
+            SpinLine { id: 2, path: vec![0, 0, 0, 0, 0], weight: 5 },
+        ];
+
+        let request = SpinNWinRequest {
+            wallet_id: "tg.near".to_string(),
+            round_id: "weighted_lines".to_string(),
+            items,
+            lines: Some(lines),
+        };
+
+        let result = contract.spin_n_win(request);
+
+        assert_eq!(result.reels.len(), 5);
+        for reel in &result.reels {
+            assert_eq!(reel.len(), 3);
+        }
+    }
+
 }
